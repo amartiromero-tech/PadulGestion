@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'amr-pro-';
-const CACHE_NAME = `${CACHE_PREFIX}v5`;
+const CACHE_NAME = `${CACHE_PREFIX}v6`;
 const ASSETS = [
   './',
   './index.html',
@@ -36,7 +36,7 @@ self.addEventListener('fetch', event => {
   // Only application assets belong in this cache; API traffic goes directly to the network.
   if(event.request.method !== 'GET' || !ASSET_URLS.has(event.request.url)) return;
 
-  const responsePromise = fetch(event.request);
+  const responsePromise = fetch(event.request, {cache: 'no-cache'});
   event.waitUntil(
     responsePromise.then(async response => {
       if(!response.ok) return;
