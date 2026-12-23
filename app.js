@@ -2,6 +2,8 @@ let accessEpoch=0;
 const rolesPermitidos=["admin","fisio","recepcion","supervisor"];
 function limpiarAcceso(){
  accessEpoch++;
+ renderSesionesPaciente(null);
+ const panel=document.getElementById("amrSesionesPanel");if(panel)panel.open=false;
  facturaVisible=null;revisionFacturas++;revisionWa++;
  const permisoWa=document.getElementById("waPermiso");if(permisoWa)permisoWa.checked=false;
  pacientes=[];citas=[];consentimientos=[];firmasSesiones=[];historias=[];facturas=[];usuariosClinica=[];logsSistema=[];
@@ -167,6 +169,7 @@ function showSection(id, btn){
 }
 
 function render(){
+ renderSesionesPaciente(document.getElementById("pacienteId")?.value);
  fillSelects(); renderDashboard(); renderCalendar(); renderToday(); renderCitas(); renderPacientes(); renderLegalHistory(); loadHistoriaToForm(); renderFacturas();
 }
 function fillSelects(){
@@ -267,8 +270,9 @@ function renderPacientes(){const q=(buscarPaciente?.value||"").toLowerCase(); pa
 // Sessions derived from the existing appointment history; payment status is not inferred.
 function renderSesionesPaciente(id){
  const box=document.getElementById("amrSesionesPaciente");if(!box)return;
- box.replaceChildren();if(!id){box.hidden=true;return;}box.hidden=false;
+ box.replaceChildren();if(!id||!clinicaActiva||!pacientes.some(p=>String(p.id)===String(id))){box.hidden=true;return;}box.hidden=false;
  const rows=citas.filter(c=>String(c.paciente_id)===String(id)).sort((a,b)=>(b.fecha+b.hora).localeCompare(a.fecha+a.hora));
+ const totals=document.createElement("p");const sum=items=>items.reduce((n,c)=>n+Number(c.precio||0),0).toFixed(2);const done=rows.filter(c=>c.estado==="Realizada");totals.textContent="Realizadas: "+done.length+" · Total: "+sum(done)+" € · Pagado: "+sum(done.filter(c=>c.estado_pago==="pagado"))+" € · Pendiente: "+sum(done.filter(c=>c.estado_pago==="pendiente"))+" €";box.append(totals);
  const groups=[["Realizadas y pagadas",c=>c.estado==="Realizada"&&c.estado_pago==="pagado"],["Realizadas pendientes de pago",c=>c.estado==="Realizada"&&c.estado_pago==="pendiente"],["No realizadas",c=>["Confirmada","Pendiente"].includes(c.estado)],["Realizadas · pago sin verificar",c=>c.estado==="Realizada"&&!["pagado","pendiente"].includes(c.estado_pago)],["Canceladas",c=>c.estado==="Cancelada"]];
  for(const [label,filter] of groups){const list=rows.filter(filter);const title=document.createElement("h4");title.textContent=label+" ("+list.length+")";box.append(title);for(const c of list){const row=document.createElement("div");row.className="item";const desc=document.createElement("span");desc.textContent=c.fecha+" · "+c.hora+" · "+Number(c.precio||0).toFixed(2)+" €";const button=document.createElement("button");button.type="button";button.className="btn light";button.textContent="Abrir en agenda";button.onclick=()=>editCita(c.id);row.append(desc,button);box.append(row);}}
 }
