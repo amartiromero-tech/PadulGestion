@@ -243,3 +243,12 @@ textarea{min-height:90px} .search{margin-bottom:12px}
 .logIcon{width:44px;height:44px;border-radius:16px;display:grid;place-items:center;background:rgba(20,184,166,.13);color:#0f766e;font-size:20px;font-weight:900}
 .logMeta{font-size:12px;color:#64748b;margin-top:5px}
 .logAction{display:inline-flex;padding:4px 9px;border-radius:999px;font-size:11px;font-weight:900;background:rgba(124,58,237,.12);color:#7c3aed;margin-left:6px}
+
+/* Acciones directas en citas de los calendarios de Inicio y Agenda. */
+.event-actions{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;align-items:center}
+.event-actions .event-action{flex:1 0 auto;min-height:32px;padding:4px 5px;border-radius:7px;border:1px solid #a9d8d5;background:#fff;color:#0f766e;font-family:inherit;font-size:11px;font-weight:650;line-height:1.2;cursor:pointer;white-space:nowrap;box-shadow:none}
+.event-actions .event-edit:hover,.event-actions .event-edit:focus-visible{background:#d1f4ef;border-color:#0f766e}
+.event-actions .event-cancel{color:#9e3434;border-color:#ecc3c3;background:#fff9f9}
+.event-actions .event-cancel:hover,.event-actions .event-cancel:focus-visible{background:#ffe5e5;border-color:#b84b4b}
+.event-actions .event-action:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+@media (pointer:coarse){.event-actions .event-action{min-height:40px}}
