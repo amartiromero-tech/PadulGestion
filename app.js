@@ -1,7 +1,9 @@
 let accessEpoch=0;
+let tratamientosMutua=[],mutuaSeleccionada=null,mutuaPlan=null,guardandoMutua=false;
 const rolesPermitidos=["admin","fisio","recepcion","supervisor"];
 function limpiarAcceso(){
  accessEpoch++;
+ tratamientosMutua=[];mutuaSeleccionada=null;mutuaPlan=null;const mutua=document.getElementById('amrMutuaPanel');if(mutua){mutua.replaceChildren();mutua.hidden=true;}const tipo=document.getElementById('amrTipoPacienteBox');if(tipo)tipo.hidden=true;
  renderSesionesPaciente(null);
  const cobros=document.getElementById("amrCobros");if(cobros)cobros.hidden=true;
  const panel=document.getElementById("amrSesionesPanel");if(panel)panel.open=false;
@@ -139,7 +141,7 @@ async function loadCloud(){
  const empty=()=>Promise.resolve({data:[],error:null});
  const scoped=table=>sb.from(table).select("*").eq("clinica_id",id);
  const clinical=["admin","fisio","supervisor"].includes(rol);
- const [p,c,co,fs,h,f,u,l]=await Promise.all([
+ const [p,c,co,fs,h,f,u,l,t]=await Promise.all([
    rol==="recepcion"?sb.rpc("amr_recepcion_pacientes",{p_clinica_id:id,p_accion:"listar"}):scoped("pacientes").order("id"),
    rol==="recepcion"?sb.rpc("amr_recepcion_citas",{p_clinica_id:id,p_accion:"listar"}):scoped("citas").order("fecha"),
    clinical?scoped("consentimientos").order("created_at",{ascending:false}):empty(),
@@ -147,14 +149,15 @@ async function loadCloud(){
    clinical?scoped("historias_clinicas").order("updated_at",{ascending:false}):empty(),
    ["admin","recepcion","supervisor"].includes(rol)?scoped("facturas").order("id",{ascending:false}):empty(),
    rol==="admin"?scoped("usuarios_clinica").order("id"):empty(),
-   ["admin","supervisor"].includes(rol)?scoped("logs_sistema").order("created_at",{ascending:false}).limit(150):empty()
+   ["admin","supervisor"].includes(rol)?scoped("logs_sistema").order("created_at",{ascending:false}).limit(150):empty(),
+   clinical?scoped("tratamientos_mutua").order("id",{ascending:false}):empty()
  ]);
  if(epoch!==accessEpoch)throw new Error("La sesión ha cambiado.");
- for(const [label,result] of [["pacientes",p],["citas",c],["consentimientos",co],["firmas",fs],["historias",h],["facturas",f],["usuarios",u],["actividad",l]]){
+ for(const [label,result] of [["pacientes",p],["citas",c],["consentimientos",co],["firmas",fs],["historias",h],["facturas",f],["usuarios",u],["actividad",l],["expedientes",t]]){
    if(result.error){limpiarAcceso();throw new Error("Error cargando "+label+": "+result.error.message);}
  }
  pacientes=p.data||[];citas=c.data||[];consentimientos=co.data||[];firmasSesiones=fs.data||[];historias=h.data||[];facturas=f.data||[];
- usuariosClinica=u.data||[];logsSistema=l.data||[];
+ usuariosClinica=u.data||[];logsSistema=l.data||[];tratamientosMutua=t.data||[];
  selectedPacienteId=pacientes.some(p=>p.id==selectedPacienteId)?selectedPacienteId:(pacientes[0]?.id||null);
  render();aplicarPermisosVisuales();renderUsuariosClinica();renderLogsSistema();
  if(!document.querySelector(".section.active"))document.getElementById("dashboard")?.classList.add("active");
@@ -170,7 +173,7 @@ function showSection(id, btn){
 }
 
 function render(){
- initCobrosAgenda();actualizarCobrosAgenda();
+ initCobrosAgenda();actualizarCobrosAgenda();initMutuaUI();renderMutuaPaciente();
  renderSesionesPaciente(document.getElementById("pacienteId")?.value);
  fillSelects(); renderDashboard(); renderCalendar(); renderToday(); renderCitas(); renderPacientes(); renderLegalHistory(); loadHistoriaToForm(); renderFacturas();
 }
@@ -208,7 +211,7 @@ function estadoSesion(c){
 function citaItem(c){
  const p=paciente(c.paciente_id),id=Number(c.id);
  const confirmar=["admin","fisio"].includes(rolActual())&&["Confirmada","Pendiente"].includes(c.estado);
- return `<div class="item"><b>${escapeFactura(c.hora)} · ${escapeFactura(p.nombre||"Paciente")}</b><p>${escapeFactura(c.fecha)} · ${escapeFactura(c.motivo||"")} · ${eur(c.precio)} · ${estadoSesion(c)}</p><div class="row"><button class="btn light" onclick="editCita(${id})">Editar</button>${confirmar?`<button class="btn light" onclick="confirmarSesion(${id})">Confirmar sesión</button>`:""}${esAdmin()&&c.estado_pago!=="pagado"?`<button class="btn ghost" onclick="deleteCita(${id})">Borrar</button>`:""}</div></div>`
+ return `<div class="item"><b>${escapeFactura(c.hora)} · ${escapeFactura(p.nombre||"Paciente")}</b><p>${escapeFactura(c.fecha)} · ${escapeFactura(c.motivo||"")} · ${eur(c.precio)} · ${estadoSesion(c)}${c.tratamiento_mutua_id?" · Fraternidad":""}</p><div class="row"><button class="btn light" onclick="editCita(${id})">Editar</button>${confirmar?`<button class="btn light" onclick="confirmarSesion(${id})">Confirmar sesión</button>`:""}${esAdmin()&&c.estado_pago!=="pagado"&&!c.tratamiento_mutua_id?`<button class="btn ghost" onclick="deleteCita(${id})">Borrar</button>`:""}</div></div>`
 }
 function confirmarSesion(id){
  if(!["admin","fisio"].includes(rolActual())||guardandoCita)return;
@@ -229,11 +232,12 @@ function actualizarCobrosAgenda(){
  const box=document.getElementById("amrCobros");if(!box)return;
  const mayRead=!!clinicaActiva&&["admin","fisio","supervisor"].includes(rolActual());
  box.hidden=!mayRead||citaEstado.value!=="Realizada";
- const paid=document.getElementById("amrPago").value==="pagado",locked=citaOriginal?.estado_pago==="pagado",readonly=esSupervisor()||locked;
- document.getElementById("amrPago").disabled=readonly;
- for(const id of ["amrMetodo","amrFechaPago"])document.getElementById(id).disabled=!paid||readonly;
- for(const id of ["citaPaciente","citaFecha","citaHora","citaPrecio","citaEstado"])document.getElementById(id).disabled=readonly;
- document.getElementById("amrCobroAviso").textContent=locked?"Cobro registrado. Los datos económicos y de asistencia quedan protegidos.":"";
+ const isMutua=!!citaOriginal?.tratamiento_mutua_id,t=tratamientosMutua.find(x=>x.id==citaOriginal?.tratamiento_mutua_id);
+ const paid=document.getElementById("amrPago").value==="pagado",locked=citaOriginal?.estado_pago==="pagado"||t?.estado==="alta",readonly=esSupervisor()||locked;
+ document.getElementById("amrPago").disabled=readonly||isMutua;
+ for(const id of ["amrMetodo","amrFechaPago"])document.getElementById(id).disabled=!paid||readonly||isMutua;
+ for(const id of ["citaPaciente","citaFecha","citaHora","citaPrecio","citaEstado"])document.getElementById(id).disabled=readonly||(isMutua&&["citaPaciente","citaPrecio"].includes(id));
+ document.getElementById("amrCobroAviso").textContent=isMutua?(locked?"Expediente cerrado. La sesión queda protegida.":"Fraternidad: se cobra la factura completa al terminar el tratamiento."):locked?"Cobro registrado. Los datos económicos y de asistencia quedan protegidos.":"";
 
 }
 function cargarCobroAgenda(c){
@@ -266,9 +270,12 @@ async function saveCita(){
  if(!["admin","fisio","recepcion"].includes(rolActual()))return alert("Tu perfil no permite guardar citas.");
  const id=citaEditId, original=citaOriginal, epoch=accessEpoch;
  const data={paciente_id:Number(citaPaciente.value),fecha:citaFecha.value,hora:citaHora.value,motivo:citaMotivo.value,precio:Number(citaPrecio.value||0),estado:citaEstado.value};
+ if(!id&&paciente(data.paciente_id).tipo_paciente==="fraternidad")return alert("Programa las sesiones Fraternidad desde la ficha del paciente y su expediente.");
+ const episodio=tratamientosMutua.find(x=>x.id==original?.tratamiento_mutua_id);if(episodio?.estado==="alta")return alert("Este expediente está de alta; no se puede modificar la sesión.");
+ if(original?.tratamiento_mutua_id)data.precio=19;
  initCobrosAgenda();
  if(!esRecepcion()&&document.getElementById("amrPago")){
- const pago=data.estado==="Realizada"?document.getElementById("amrPago").value||(original?.estado==="Realizada"?null:"pendiente"):null;
+ const pago=data.estado==="Realizada"?(original?.tratamiento_mutua_id?"pendiente":document.getElementById("amrPago").value||(original?.estado==="Realizada"?null:"pendiente")):null;
  const metodo=pago==="pagado"?document.getElementById("amrMetodo").value:null;
  const fecha=pago==="pagado"?document.getElementById("amrFechaPago").value:null;
  if(pago==="pagado"&&(!metodo||!fecha))return alert("Indica método y fecha de cobro.");
@@ -318,12 +325,12 @@ async function saveCita(){
 }
 async function deleteCita(id){
  if(!esAdmin())return alert("Solo el administrador puede borrar citas.");
- const c=citas.find(x=>x.id==id);if(!c||c.estado_pago==="pagado")return alert("No se puede borrar una sesión pagada.");
+ const c=citas.find(x=>x.id==id);if(!c||c.estado_pago==="pagado"||c.tratamiento_mutua_id)return alert("No se puede borrar una sesión pagada o de mutua. Cancela la sesión de mutua si aún está activa.");
  if(!confirm("¿Borrar cita?"))return;
  try{const r=await sb.from("citas").delete().eq("id",Number(id)).eq("clinica_id",clinicaId()).select("id").single();if(r.error)throw r.error;await registrarLog("borrar","citas",id,"Cita borrada");await loadCloud()}catch(e){alert("No se pudo borrar: "+e.message)}
 }
 
-function renderPacientes(){const q=(buscarPaciente?.value||"").toLowerCase(); pacientesList.innerHTML=pacientes.filter(p=>p.nombre.toLowerCase().includes(q)).map(p=>`<div class="item"><b>${p.nombre}</b><p>${p.telefono||""} · ${p.nif||""}</p><div class="row"><button class="btn light" onclick="editPaciente(${p.id})">Editar</button></div></div>`).join("")||"<p>Sin pacientes.</p>"}
+function renderPacientes(){const q=(buscarPaciente?.value||"").toLowerCase(); pacientesList.innerHTML=pacientes.filter(p=>String(p.nombre||"").toLowerCase().includes(q)).map(p=>`<div class="item"><b>${escapeFactura(p.nombre)}</b><p>${escapeFactura(p.telefono||"")} · ${escapeFactura(p.nif||"")}${esRecepcion()?"":" · "+(p.tipo_paciente==="fraternidad"?"Fraternidad-Muprespa":p.tipo_paciente==="privado"?"Privado":"Sin clasificar")}</p><div class="row"><button class="btn light" onclick="editPaciente(${Number(p.id)})">Editar</button></div></div>`).join("")||"<p>Sin pacientes.</p>"}
 // Sessions derived from the existing appointment history; payment status is not inferred.
 function renderSesionesPaciente(id){
  const box=document.getElementById("amrSesionesPaciente");if(!box)return;
@@ -331,7 +338,7 @@ function renderSesionesPaciente(id){
  const rows=citas.filter(c=>String(c.paciente_id)===String(id)).sort((a,b)=>(b.fecha+b.hora).localeCompare(a.fecha+a.hora));
  const totals=document.createElement("p");const sum=items=>items.reduce((n,c)=>n+Number(c.precio||0),0).toFixed(2);const done=rows.filter(c=>c.estado==="Realizada");totals.textContent="Realizadas: "+done.length+" · Total: "+sum(done)+" € · Pagado: "+sum(done.filter(c=>c.estado_pago==="pagado"))+" € · Pendiente: "+sum(done.filter(c=>c.estado_pago==="pendiente"))+" €";box.append(totals);
  const groups=[["Realizadas y pagadas",c=>c.estado==="Realizada"&&c.estado_pago==="pagado"],["Realizadas pendientes de pago",c=>c.estado==="Realizada"&&c.estado_pago==="pendiente"],["No realizadas",c=>!["Realizada","Cancelada"].includes(c.estado)],["Realizadas · pago sin verificar",c=>c.estado==="Realizada"&&!["pagado","pendiente"].includes(c.estado_pago)],["Canceladas",c=>c.estado==="Cancelada"]];
- for(const [label,filter] of groups){const list=rows.filter(filter);const title=document.createElement("h4");title.textContent=label+" ("+list.length+")";box.append(title);for(const c of list){const row=document.createElement("div");row.className="item";const desc=document.createElement("span");desc.textContent=c.fecha+" · "+c.hora+" · "+Number(c.precio||0).toFixed(2)+" €"+(c.estado_pago==="pagado"?" · Cobrado el "+c.fecha_pago+" ("+c.metodo_pago+")":"");const button=document.createElement("button");button.type="button";button.className="btn light";button.textContent="Abrir en agenda";button.onclick=()=>editCita(c.id);row.append(desc,button);box.append(row);}}
+ for(const [label,filter] of groups){const list=rows.filter(filter);const title=document.createElement("h4");title.textContent=label+" ("+list.length+")";box.append(title);for(const c of list){const row=document.createElement("div");row.className="item";const desc=document.createElement("span");desc.textContent=c.fecha+" · "+c.hora+" · "+Number(c.precio||0).toFixed(2)+" €"+(c.tratamiento_mutua_id?" · Fraternidad":"")+(c.estado_pago==="pagado"?" · Cobrado el "+c.fecha_pago+" ("+c.metodo_pago+")":"");const button=document.createElement("button");button.type="button";button.className="btn light";button.textContent="Abrir en agenda";button.onclick=()=>editCita(c.id);row.append(desc,button);box.append(row);}}
 }
 document.addEventListener("DOMContentLoaded",()=>{const field=document.getElementById("pacienteId");if(!field)return;const parent=field.closest(".card")||field.parentElement;const panel=document.createElement("details");panel.id="amrSesionesPanel";panel.hidden=true;const summary=document.createElement("summary");summary.textContent="Sesiones";const body=document.createElement("div");body.id="amrSesionesPaciente";body.hidden=true;panel.append(summary,body);parent.append(panel);panel.addEventListener("toggle",()=>{if(panel.open)renderSesionesPaciente(field.value);});});
 
@@ -343,7 +350,7 @@ function newPaciente(){
   pacTelefono.value="";
   pacNif.value="";
   pacDireccion.value="";
-  pacNotas.value="";
+  pacNotas.value="";mutuaSeleccionada=null;initMutuaUI();if(document.getElementById('amrTipoPaciente'))document.getElementById('amrTipoPaciente').value='privado';renderMutuaPaciente();
 }
 function editPaciente(id){
   const p=paciente(id);
@@ -356,7 +363,7 @@ function editPaciente(id){
   pacTelefono.value=p.telefono||"";
   pacNif.value=p.nif||"";
   pacDireccion.value=p.direccion||"";
-  pacNotas.value=p.notas||"";
+  pacNotas.value=p.notas||"";mutuaSeleccionada=null;initMutuaUI();if(document.getElementById('amrTipoPaciente'))document.getElementById('amrTipoPaciente').value=p.tipo_paciente||'';renderMutuaPaciente();
 }
 let guardandoPaciente=false;
 async function savePaciente(){
@@ -372,6 +379,7 @@ async function savePaciente(){
 
   if(!["admin","fisio","recepcion"].includes(rolActual()))return alert("Tu perfil no permite guardar pacientes.");
   if(!data.nombre) return alert("Escribe el nombre del paciente");
+  if(!esRecepcion()){initMutuaUI();data.tipo_paciente=document.getElementById("amrTipoPaciente")?.value||null;}
 
   const original=id?paciente(id):null;
   if(id && !original?.id)return alert("No se encuentra el paciente. Recarga la página.");
@@ -387,14 +395,14 @@ async function savePaciente(){
     r=await sb
       .from("pacientes")
       .update(data)
-      .eq("id",Number(id));
+      .eq("id",Number(id)).eq("clinica_id",clinicaId()).select("id").single();
   }else{
     r=await sb
       .from("pacientes")
-      .insert(withClinica(data));
+      .insert(withClinica(data)).select("id").single();
   }
 
-  if(r.error)throw r.error;
+  if(r.error)throw r.error;if(!r.data?.id)throw new Error("No se confirmó el paciente.");
   }catch(e){
     alert("Error guardando paciente: "+e.message);
     return;
@@ -405,7 +413,7 @@ async function savePaciente(){
   newPaciente();
 
   await loadCloud();
-  alert("Paciente guardado");
+  alert(data.tipo_paciente==="fraternidad"?"Paciente guardado. Ábrelo en el listado para crear o gestionar su expediente.":"Paciente guardado");
 }
 async function deletePaciente(id){alert("El borrado de pacientes está deshabilitado para conservar su historial.");}
 
@@ -618,6 +626,7 @@ async function crearFactura(){
   const total=Math.round((cantidad*precio+Number.EPSILON)*100)/100;
   if(!numero)throw new Error("Introduce el número de factura.");
   if(!p.id)throw new Error("Selecciona un paciente.");
+   if(p.tipo_paciente==="fraternidad")throw new Error("Emite la factura de Fraternidad desde el expediente en la ficha del paciente, tras el alta.");
   if(!concepto)throw new Error("Introduce el concepto.");
   if(!facCantidad.value.trim() || !facPrecio.value.trim() || !Number.isFinite(cantidad) || cantidad<=0 || !Number.isFinite(precio) || precio<0 || Math.abs(precio*100-Math.round(precio*100))>0.000001 || !Number.isSafeInteger(Math.round(total*100)))throw new Error("Revisa cantidad y precio: cantidad mayor que cero y precio no negativo con hasta dos decimales.");
   guardandoFactura=true;
@@ -658,7 +667,7 @@ function renderFacturas(){
  const list=document.getElementById("facturasList");if(!list)return;
  if(!["admin","recepcion","supervisor"].includes(rolActual())){list.innerHTML="";return}
  const rows=facturas.filter(f=>f.clinica_id===clinicaActiva?.id);
- list.innerHTML=rows.length?rows.map(f=>`<div class="item"><b>Factura ${escapeFactura(f.numero||"Sin número")}</b><div>${escapeFactura(fechaFactura(f.fecha))} · ${escapeFactura((f.datos_fiscales?.receptor||paciente(f.paciente_id)).nombre||"Paciente no disponible")} · ${dineroFactura(f.total)} €</div><p>${escapeFactura(f.concepto)}</p><button class="btn light" onclick="verFactura('${escapeFactura(String(f.id))}')">Ver / imprimir</button></div>`).join(""):"<p>No hay facturas guardadas.</p>";
+ list.innerHTML=rows.length?rows.map(f=>`<div class="item"><b>Factura ${escapeFactura(f.numero||"Sin número")}</b><div>${escapeFactura(fechaFactura(f.fecha))} · ${escapeFactura((f.datos_fiscales?.receptor||paciente(f.paciente_id)).nombre||"Paciente no disponible")} · ${dineroFactura(f.total_liquido??f.total)} €</div><p>${escapeFactura(f.concepto)}${f.tratamiento_mutua_id?" · "+(f.estado_cobro==="pagada"?"Pagada":"Pendiente de cobro"):""}</p><button class="btn light" onclick="verFactura('${escapeFactura(String(f.id))}')">Ver / imprimir</button>${f.tratamiento_mutua_id&&f.estado_cobro==="pendiente"&&esAdmin()?`<button class="btn" onclick="cobrarFacturaMutua(${Number(f.id)})">Registrar cobro</button>`:""}</div>`).join(""):"<p>No hay facturas guardadas.</p>";
 }
 function verFactura(id){
  try{
@@ -669,6 +678,7 @@ function verFactura(id){
   const emisor=f.datos_fiscales?.emisor;
   const empresa=emisor?`<b>${escapeFactura(emisor.nombre)}</b><br>${escapeFactura(emisor.comercial)}<br>${escapeFactura(emisor.direccion).replace(/\n/g,"<br>")}<br>Teléfonos: ${escapeFactura(emisor.telefono)}<br>NIF: ${escapeFactura(emisor.nif)}`:null;
   const {numero,concepto,cantidad,precio,total}=f;
+   const mutua=f.datos_fiscales?.mutua,esMutua=!!f.tratamiento_mutua_id;
   const fecha=fechaFactura(f.fecha);
   const html = `
   <div id="facturaAMR" class="facturaAMR">
@@ -714,7 +724,7 @@ function verFactura(id){
       </thead>
       <tbody>
         <tr>
-          <td>${escapeFactura(concepto)}</td>
+          <td>${escapeFactura(concepto)}${esMutua&&mutua?`<br>Paciente: ${escapeFactura(mutua.paciente)}<br>Fecha de alta: ${escapeFactura(fechaFactura(mutua.fecha_alta))}<br>Sesiones: ${escapeFactura((mutua.sesiones||[]).map(fechaFactura).join(", "))}`:""}</td>
           <td>${escapeFactura(cantidad)}</td>
           <td>${dineroFactura(precio)}€</td>
           <td><b>${dineroFactura(total)}€</b></td>
@@ -724,8 +734,8 @@ function verFactura(id){
 
     <div class="facturaTotales">
       <div><span>Subtotal:</span><b>${dineroFactura(total)} €</b></div>
-      <div><span>IRPF (0%):</span><b>0 €</b></div>
-      <div class="facturaTotalFinal"><span>Total a pagar:</span><b>${dineroFactura(total)} €</b></div>
+      ${esMutua?`<div><span>IVA exento (art. 20.Uno.3º LIVA):</span><b>0,00 €</b></div><div><span>Retención IRPF (15%):</span><b>−${dineroFactura(f.retencion_irpf)} €</b></div>`:`<div><span>IRPF (0%):</span><b>0 €</b></div>`}
+      <div class="facturaTotalFinal"><span>Total a pagar:</span><b>${dineroFactura(f.total_liquido??total)} €</b></div>
     </div>
 
     <div class="facturaFooter">
@@ -1152,4 +1162,122 @@ async function simularWaRecordatorios(){
   await cargarWaAutomatico(true);
  }catch(e){if(epoch===accessEpoch)alert("No se pudo completar la simulación: "+(e.message||e))}
  finally{guardandoWa=false}
+}
+
+
+/* ===== Fraternidad-Muprespa ===== */
+function mutuaPuedeEditar(){return !!clinicaActiva&&["admin","fisio"].includes(rolActual())}
+
+function mutuaSeleccion(){const pid=Number(document.getElementById("pacienteId")?.value||0);return tratamientosMutua.find(t=>t.id==mutuaSeleccionada&&t.paciente_id==pid&&t.clinica_id==clinicaActiva?.id)||null}
+
+function initMutuaUI(){
+ const field=document.getElementById("pacNombre");if(!field||document.getElementById("amrTipoPacienteBox"))return;
+ const box=document.createElement("div");box.id="amrTipoPacienteBox";box.hidden=true;
+ box.innerHTML='<label for="amrTipoPaciente">Tipo de paciente</label><select id="amrTipoPaciente"><option value="">Sin clasificar</option><option value="privado" selected>Privado</option><option value="fraternidad">Fraternidad-Muprespa</option></select>';
+ field.insertAdjacentElement("afterend",box);
+ const panel=document.createElement("div");panel.id="amrMutuaPanel";panel.hidden=true;panel.style.cssText="margin:16px 0;padding:16px;border:1px solid #8da99e;border-radius:14px;min-width:0";
+ const card=field.closest(".card")||field.parentElement;card.append(panel);
+ document.getElementById("amrTipoPaciente").addEventListener("change",()=>{mutuaSeleccionada=null;renderMutuaPaciente()});
+}
+
+function renderMutuaPaciente(){
+ const panel=document.getElementById("amrMutuaPanel"),box=document.getElementById("amrTipoPacienteBox"),type=document.getElementById("amrTipoPaciente");if(!panel||!box||!type)return;
+ const allowed=!!clinicaActiva&&["admin","fisio","supervisor"].includes(rolActual()),editable=mutuaPuedeEditar();
+ box.hidden=!allowed;type.disabled=!editable;panel.replaceChildren();panel.hidden=true;mutuaPlan=null;if(!allowed)return;
+ const pid=Number(document.getElementById("pacienteId")?.value||0),p=paciente(pid),episodes=tratamientosMutua.filter(t=>t.paciente_id==pid&&t.clinica_id==clinicaActiva?.id);
+ if(type.value!=="fraternidad"&&p.tipo_paciente!=="fraternidad"&&!episodes.length)return;
+ panel.hidden=false;
+ if(!p.id||p.tipo_paciente!=="fraternidad"&&!episodes.length){panel.innerHTML="<h3>Fraternidad-Muprespa</h3><p>Guarda primero el paciente con el tipo Fraternidad. Después abre su ficha para crear el expediente.</p>";return}
+ const active=episodes.find(t=>t.estado==="activo");
+ let t=mutuaSeleccion();
+ if(mutuaSeleccionada!=="nuevo"&&!t){t=active||episodes[0]||null;mutuaSeleccionada=t?.id??"nuevo";}
+ if(mutuaSeleccionada==="nuevo"&&active){t=active;mutuaSeleccionada=active.id;}
+ const canCreate=editable&&p.tipo_paciente==="fraternidad"&&!active,canEdit=editable&&(!t||t.estado==="activo")&&p.tipo_paciente==="fraternidad";
+ const rows=t?citas.filter(c=>c.tratamiento_mutua_id==t.id):[],done=rows.filter(c=>c.estado==="Realizada"),pending=rows.filter(c=>["Confirmada","Pendiente"].includes(c.estado)),remaining=t?Math.max(0,Number(t.sesiones_autorizadas)-rows.filter(c=>c.estado!=="Cancelada").length):0;
+ const invoice=t?facturas.find(f=>f.tratamiento_mutua_id==t.id):null;
+ const options=episodes.map(x=>`<option value="${Number(x.id)}"${t?.id==x.id?" selected":""}>${escapeFactura(x.expediente)} — ${x.estado==="alta"?"Alta":"En tratamiento"}</option>`).join("");
+ const total=done.length*19,irpf=Math.round(total*15)/100,net=total-irpf;
+ panel.innerHTML=`<h3>Fraternidad-Muprespa</h3>
+ ${episodes.length?`<label for="amrMutuaSelector">Expediente</label><select id="amrMutuaSelector" onchange="mutuaCambiar(this.value)">${options}${canCreate?`<option value="nuevo"${!t?" selected":""}>+ Nuevo expediente</option>`:""}</select>`:""}
+ ${!t&&!canCreate?"<p>No hay expediente disponible.</p>":`<div class="form"><label for="amrExpediente">Número de expediente</label><input id="amrExpediente" maxlength="100" value="${escapeFactura(t?.expediente||"")}" ${canEdit?"":"disabled"}><label for="amrAutorizadas">Sesiones autorizadas</label><input type="number" id="amrAutorizadas" min="1" max="100" step="1" value="${Number(t?.sesiones_autorizadas||10)}" ${canEdit?"":"disabled"}>${canEdit?`<button type="button" class="btn light" onclick="guardarExpedienteMutua()">${t?"Guardar expediente":"Crear expediente"}</button>`:""}</div>`}
+ ${t?`<p><b>Estado: ${t.estado==="alta"?"Alta · "+fechaFactura(t.fecha_alta):"En tratamiento"}</b></p>
+ <p>Realizadas: <b>${done.length}</b> · Programadas: <b>${pending.length}</b> · Por agendar: <b>${remaining}</b></p>
+ <p>Importe realizado: <b>${dineroFactura(total)} €</b> · Neto previsto: <b>${dineroFactura(net)} €</b></p>
+ ${rows.length?`<details><summary>Ver sesiones de este expediente (${rows.length})</summary><div class="list">${rows.slice().sort((a,b)=>a.fecha.localeCompare(b.fecha)||String(a.hora).localeCompare(String(b.hora))).map(c=>`<div class="item"><b>${escapeFactura(fechaFactura(c.fecha))} · ${escapeFactura(c.hora)}</b><p>${estadoSesion(c)}</p><button class="btn light" type="button" onclick="editCita(${Number(c.id)})">Abrir en agenda</button></div>`).join("")}</div></details>`:""}
+ ${canEdit&&t.estado==="activo"?`<hr><h4>Programar sesiones</h4>${remaining>0?`<div class="form"><label>Primera fecha<input type="date" id="amrMutuaInicio" min="${localISO(new Date())}" value="${localISO(new Date())}"></label><label>Hora de cada cita<input type="time" id="amrMutuaHora" value="09:00"></label><label>Número de sesiones<input type="number" id="amrMutuaCantidad" min="1" max="${remaining}" value="${remaining}"></label><label>Festivos o cierres que se excluyen<input id="amrMutuaExcluir" placeholder="AAAA-MM-DD, AAAA-MM-DD"></label><p>Se saltan sábados, domingos y las fechas indicadas. Comprueba los festivos de la clínica.</p><button type="button" class="btn light" onclick="previsualizarMutua()">Previsualizar fechas</button><div id="amrMutuaPreview" role="status"></div><button type="button" class="btn" id="amrMutuaAgendar" onclick="programarMutua()" disabled>Agendar sesiones</button></div>`:"<p>Todas las sesiones autorizadas están programadas o realizadas.</p>"}<hr><button type="button" class="btn" onclick="altaMutua()" ${done.length===0||pending.length>0?"disabled":""}>Dar alta al tratamiento</button>${pending.length?'<p>Confirma o cancela las sesiones pendientes antes del alta.</p>':""}`:""}
+ ${t.estado==="alta"?`<hr><h4>Factura del tratamiento</h4>${invoice?`<p>Factura ${escapeFactura(invoice.numero)} · ${invoice.estado_cobro==="pagada"?"Pagada":"Pendiente de cobro"} · ${dineroFactura(invoice.total_liquido)} €</p><button class="btn light" type="button" onclick="abrirFacturaMutua(${Number(invoice.id)})">Ver factura</button>`:esAdmin()?`<p>${done.length} × 19,00 € = ${dineroFactura(total)} €<br>Retención 15 %: −${dineroFactura(irpf)} €<br><b>Total a cobrar: ${dineroFactura(net)} €</b></p><label>Número de factura<input id="amrMutuaNumero" maxlength="100" placeholder="Número correlativo"></label><button class="btn" type="button" onclick="crearFacturaMutua()">Emitir factura</button>`:"<p>Administración puede emitir la factura.</p>"}`:""}`:""}
+ `;
+}
+
+function mutuaCambiar(v){mutuaSeleccionada=v==="nuevo"?"nuevo":Number(v);renderMutuaPaciente()}
+
+async function guardarExpedienteMutua(){
+ if(guardandoMutua||!mutuaPuedeEditar())return;
+ const p=paciente(Number(document.getElementById("pacienteId").value)),t=mutuaSeleccion(),exp=document.getElementById("amrExpediente")?.value.trim(),n=Number(document.getElementById("amrAutorizadas")?.value);
+ if(p.tipo_paciente!=="fraternidad"||!exp||exp.length>100||!Number.isInteger(n)||n<1||n>100)return alert("Indica un expediente y entre 1 y 100 sesiones autorizadas.");
+ const epoch=accessEpoch;guardandoMutua=true;
+ try{const data={expediente:exp,sesiones_autorizadas:n},r=await(t?sb.from("tratamientos_mutua").update(data).eq("id",t.id).eq("clinica_id",clinicaId()).eq("estado","activo"):sb.from("tratamientos_mutua").insert(withClinica({...data,paciente_id:p.id}))).select("id").single();if(r.error||!r.data?.id)throw r.error||Error("No se confirmó el expediente");if(epoch!==accessEpoch)return;mutuaSeleccionada=r.data.id;await loadCloud();alert("Expediente guardado.");}catch(e){if(epoch===accessEpoch)alert("No se pudo confirmar el expediente: "+e.message);}finally{guardandoMutua=false}
+}
+
+function fechasMutua(inicio,n,excluir){
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(inicio)||!Number.isInteger(n)||n<1||n>100)throw Error("Revisa la fecha y el número de sesiones.");
+ let d=new Date(inicio+"T12:00:00");if(Number.isNaN(d.getTime())||localISO(d)!==inicio)throw Error("Fecha de inicio inválida.");
+ const omit=new Set(excluir);const result=[];
+ for(let i=0;i<730&&result.length<n;i++,d=addDays(d,1)){if(d.getDay()!==0&&d.getDay()!==6&&!omit.has(localISO(d)))result.push(localISO(d))}
+ if(result.length!==n)throw Error("No hay suficientes días disponibles.");
+ return result;
+}
+
+function leerPlanMutua(){
+ const t=mutuaSeleccion();if(!t||t.estado!=="activo")throw Error("Selecciona un expediente activo.");
+ const val=id=>document.getElementById(id)?.value||"";
+ const inicio=val("amrMutuaInicio"),hora=val("amrMutuaHora"),n=Number(val("amrMutuaCantidad")),excluir=[...new Set(val("amrMutuaExcluir").split(/[\s,;]+/).filter(Boolean))];
+ if(inicio<localISO(new Date())||!/^([01]\d|2[0-3]):[0-5]\d$/.test(hora)||excluir.length>400||excluir.some(x=>!/^\d{4}-\d{2}-\d{2}$/.test(x)||Number.isNaN(Date.parse(x+"T12:00:00"))||localISO(new Date(x+"T12:00:00"))!==x))throw Error("Revisa fecha, hora y exclusiones (AAAA-MM-DD).");
+ const resto=Number(t.sesiones_autorizadas)-citas.filter(c=>c.tratamiento_mutua_id==t.id&&c.estado!=="Cancelada").length;if(n>resto)throw Error("Superas las sesiones autorizadas restantes.");
+ const fechas=fechasMutua(inicio,n,excluir);
+ const choque=citas.find(c=>c.estado!=="Cancelada"&&fechas.includes(c.fecha)&&(String(c.hora||"").slice(0,5)===hora||c.tratamiento_mutua_id==t.id));
+ if(choque)throw Error("Hay una cita que coincide el "+fechaFactura(choque.fecha)+". Cambia la hora o excluye ese día.");
+ return {tid:t.id,inicio,hora,n,excluir,fechas};
+}
+
+function previsualizarMutua(){
+ const preview=document.getElementById("amrMutuaPreview"),btn=document.getElementById("amrMutuaAgendar");if(!preview||!btn)return;
+ mutuaPlan=null;btn.disabled=true;try{const plan=leerPlanMutua();mutuaPlan=plan;preview.textContent=plan.n+" sesiones a las "+plan.hora+": "+plan.fechas.map(fechaFactura).join(", ");btn.disabled=false;}catch(e){preview.textContent=e.message;}
+}
+
+async function programarMutua(){
+ if(guardandoMutua||!mutuaPuedeEditar())return;
+ let plan;try{plan=leerPlanMutua();if(!mutuaPlan||JSON.stringify(mutuaPlan)!==JSON.stringify(plan))throw Error("Previsualiza las fechas antes de agendar.");}catch(e){alert(e.message);return}
+ if(!confirm("¿Agendar "+plan.n+" sesiones? Del "+fechaFactura(plan.fechas[0])+" al "+fechaFactura(plan.fechas.at(-1))+" a las "+plan.hora+"."))return;
+ const epoch=accessEpoch;guardandoMutua=true;
+ try{const r=await sb.rpc("amr_programar_mutua",{p_clinica_id:clinicaId(),p_tratamiento_id:plan.tid,p_inicio:plan.inicio,p_hora:plan.hora,p_cantidad:plan.n,p_excluir:plan.excluir});if(r.error)throw r.error;if(!Array.isArray(r.data)||r.data.length!==plan.n)throw Error("No se confirmó la serie");if(epoch!==accessEpoch)return;await loadCloud();alert(plan.n+" sesiones guardadas en la agenda.");}catch(e){if(epoch===accessEpoch)alert("No se pudo confirmar la serie: "+e.message+". Actualiza antes de reintentar.");}finally{guardandoMutua=false}
+}
+
+async function altaMutua(){
+ if(guardandoMutua||!mutuaPuedeEditar())return;const t=mutuaSeleccion();if(!t||t.estado!=="activo")return;
+ const done=citas.filter(c=>c.tratamiento_mutua_id==t.id&&c.estado==="Realizada").length;if(!done)return alert("No hay sesiones realizadas.");
+ if(!confirm("¿Dar alta al expediente "+t.expediente+" con "+done+" sesiones realizadas? Quedará cerrado para emitir una sola factura."))return;
+ const epoch=accessEpoch;guardandoMutua=true;
+ try{const r=await sb.from("tratamientos_mutua").update({estado:"alta"}).eq("id",t.id).eq("clinica_id",clinicaId()).eq("estado","activo").select("id").single();if(r.error||!r.data?.id)throw r.error||Error("Alta no confirmada");if(epoch!==accessEpoch)return;await loadCloud();alert("Alta registrada. Ya se puede emitir la factura.");}catch(e){if(epoch===accessEpoch)alert("No se pudo confirmar el alta: "+e.message)}finally{guardandoMutua=false}
+}
+
+async function crearFacturaMutua(){
+ if(guardandoMutua||guardandoFactura||!esAdmin())return;const t=mutuaSeleccion(),numero=document.getElementById("amrMutuaNumero")?.value.trim();
+ if(!t||t.estado!=="alta"||!numero||numero.length>100)return alert("Indica el número de factura de un expediente de alta.");
+ if(facturas.some(f=>f.tratamiento_mutua_id==t.id))return alert("Este expediente ya está facturado.");
+ const done=citas.filter(c=>c.tratamiento_mutua_id==t.id&&c.estado==="Realizada").length;
+ if(!confirm("¿Emitir la factura "+numero+" para "+done+" sesiones de Fraternidad? El importe se calcula y protege en el servidor."))return;
+ const epoch=accessEpoch;guardandoMutua=true;let guardada=false;
+ try{const r=await sb.from("facturas").insert(withClinica({paciente_id:t.paciente_id,tratamiento_mutua_id:t.id,numero})).select("*").single();if(r.error||!r.data?.id)throw r.error||Error("Factura no confirmada");guardada=true;if(epoch!==accessEpoch)return;await loadCloud();abrirFacturaMutua(r.data.id);alert("Factura de Fraternidad emitida.");}catch(e){if(epoch===accessEpoch)alert(guardada?"Factura emitida. Actualiza el listado para consultarla.":"No se pudo confirmar la factura: "+e.message+". Actualiza el listado antes de reintentar.");}finally{guardandoMutua=false}
+}
+
+function abrirFacturaMutua(id){if(!puedeVerSeccion("facturas"))return;showSection("facturas");verFactura(id)}
+
+async function cobrarFacturaMutua(id){
+ if(guardandoMutua||!esAdmin())return;const f=facturas.find(x=>x.id==id&&x.tratamiento_mutua_id&&x.estado_cobro==="pendiente");if(!f)return alert("Factura no disponible o ya cobrada.");
+ const fecha=prompt("Fecha de cobro (AAAA-MM-DD)",localISO(new Date()));if(fecha===null)return;
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(fecha)||fecha<f.fecha||fecha>localISO(new Date())||Number.isNaN(Date.parse(fecha+"T12:00:00"))||localISO(new Date(fecha+"T12:00:00"))!==fecha)return alert("Fecha de cobro inválida.");
+ if(!confirm("¿Registrar el cobro de "+dineroFactura(f.total_liquido)+" € de la factura "+f.numero+"? Todas sus sesiones quedarán pagadas."))return;
+ const epoch=accessEpoch;guardandoMutua=true;
+ try{const r=await sb.from("facturas").update({estado_cobro:"pagada",fecha_cobro:fecha}).eq("id",f.id).eq("clinica_id",clinicaId()).eq("estado_cobro","pendiente").select("id").single();if(r.error||!r.data?.id)throw r.error||Error("Cobro no confirmado");if(epoch!==accessEpoch)return;await loadCloud();alert("Factura y sesiones marcadas como pagadas.");}catch(e){if(epoch===accessEpoch)alert("No se pudo confirmar el cobro: "+e.message+". Actualiza el listado antes de reintentar.");}finally{guardandoMutua=false}
 }
