@@ -1,8 +1,10 @@
 let accessEpoch=0;
+let festivosOficiales=[],bloqueosAgenda=[],festivosCargados=false,bloqueosCargados=false,guardandoBloqueo=false;
 let tratamientosMutua=[],mutuaSeleccionada=null,mutuaPlan=null,guardandoMutua=false;
 const rolesPermitidos=["admin","fisio","recepcion","supervisor"];
 function limpiarAcceso(){
  accessEpoch++;
+ festivosOficiales=[];bloqueosAgenda=[];festivosCargados=false;bloqueosCargados=false;const cierrePanel=document.getElementById('amrCierresAgenda');if(cierrePanel){cierrePanel.open=false;cierrePanel.hidden=true;document.getElementById('amrBloqueosContenido')?.replaceChildren();}document.getElementById('amrAgendaCalendar')?.replaceChildren();
  tratamientosMutua=[];mutuaSeleccionada=null;mutuaPlan=null;const mutua=document.getElementById('amrMutuaPanel');if(mutua){mutua.replaceChildren();mutua.hidden=true;}const tipo=document.getElementById('amrTipoPacienteBox');if(tipo)tipo.hidden=true;
  renderSesionesPaciente(null);
  const cobros=document.getElementById("amrCobros");if(cobros)cobros.hidden=true;
@@ -141,7 +143,7 @@ async function loadCloud(){
  const empty=()=>Promise.resolve({data:[],error:null});
  const scoped=table=>sb.from(table).select("*").eq("clinica_id",id);
  const clinical=["admin","fisio","supervisor"].includes(rol);
- const [p,c,co,fs,h,f,u,l,t]=await Promise.all([
+ const [p,c,co,fs,h,f,u,l,t,fe,bl]=await Promise.all([
    rol==="recepcion"?sb.rpc("amr_recepcion_pacientes",{p_clinica_id:id,p_accion:"listar"}):scoped("pacientes").order("id"),
    rol==="recepcion"?sb.rpc("amr_recepcion_citas",{p_clinica_id:id,p_accion:"listar"}):scoped("citas").order("fecha"),
    clinical?scoped("consentimientos").order("created_at",{ascending:false}):empty(),
@@ -150,7 +152,9 @@ async function loadCloud(){
    ["admin","recepcion","supervisor"].includes(rol)?scoped("facturas").order("id",{ascending:false}):empty(),
    rol==="admin"?scoped("usuarios_clinica").order("id"):empty(),
    ["admin","supervisor"].includes(rol)?scoped("logs_sistema").order("created_at",{ascending:false}).limit(150):empty(),
-   clinical?scoped("tratamientos_mutua").order("id",{ascending:false}):empty()
+   clinical?scoped("tratamientos_mutua").order("id",{ascending:false}):empty(),
+   sb.from("festivos_oficiales").select("fecha,ambito,nombre").order("fecha"),
+   scoped("agenda_bloqueos").eq("activo",true).order("fecha")
  ]);
  if(epoch!==accessEpoch)throw new Error("La sesión ha cambiado.");
  for(const [label,result] of [["pacientes",p],["citas",c],["consentimientos",co],["firmas",fs],["historias",h],["facturas",f],["usuarios",u],["actividad",l],["expedientes",t]]){
@@ -158,6 +162,7 @@ async function loadCloud(){
  }
  pacientes=p.data||[];citas=c.data||[];consentimientos=co.data||[];firmasSesiones=fs.data||[];historias=h.data||[];facturas=f.data||[];
  usuariosClinica=u.data||[];logsSistema=l.data||[];tratamientosMutua=t.data||[];
+ festivosCargados=!fe.error;bloqueosCargados=!bl.error;festivosOficiales=fe.error?[]:(fe.data||[]);bloqueosAgenda=bl.error?[]:(bl.data||[]);
  selectedPacienteId=pacientes.some(p=>p.id==selectedPacienteId)?selectedPacienteId:(pacientes[0]?.id||null);
  render();aplicarPermisosVisuales();renderUsuariosClinica();renderLogsSistema();
  if(!document.querySelector(".section.active"))document.getElementById("dashboard")?.classList.add("active");
@@ -173,7 +178,7 @@ function showSection(id, btn){
 }
 
 function render(){
- initCobrosAgenda();actualizarCobrosAgenda();initMutuaUI();renderMutuaPaciente();
+ initCobrosAgenda();actualizarCobrosAgenda();initAgendaBloqueos();renderBloqueosAgenda();initMutuaUI();renderMutuaPaciente();
  renderSesionesPaciente(document.getElementById("pacienteId")?.value);
  fillSelects(); renderDashboard(); renderCalendar(); renderToday(); renderCitas(); renderPacientes(); renderLegalHistory(); loadHistoriaToForm(); renderFacturas();
 }
@@ -193,16 +198,92 @@ function renderDashboard(){
 function prevWeek(){weekOffset--;renderCalendar()}
 function nextWeek(){weekOffset++;renderCalendar()}
 function goToday(){weekOffset=0;selectedDate=localISO(new Date());renderCalendar();renderToday()}
+/* ===== Festivos oficiales y cierres ===== */
+function horaAgenda(h){return String(h||"").slice(0,5)}
+function festivosDia(iso){const m=clinicaActiva?.municipio_festivos;return festivosOficiales.filter(f=>f.fecha===iso&&(f.ambito==="andalucia"||f.ambito===m))}
+function anioFestivosCompleto(ano){const m=clinicaActiva?.municipio_festivos;const f=festivosOficiales.filter(x=>x.fecha.slice(0,4)===String(ano));return !!m&&f.filter(x=>x.ambito==="andalucia").length===12&&(m==="andalucia"||f.filter(x=>x.ambito===m).length===2)}
+function bloqueosDia(iso){return bloqueosAgenda.filter(b=>b.activo&&b.fecha===iso)}
+function bloqueoHora(iso,h){const hora=horaAgenda(h);return bloqueosDia(iso).find(b=>!b.desde||(hora>=horaAgenda(b.desde)&&hora<horaAgenda(b.hasta)))}
+function bloqueoCelda(iso,h){const fin=String(Number(h.slice(0,2))+1).padStart(2,"0")+":00";return bloqueosDia(iso).find(b=>!b.desde||(horaAgenda(b.desde)<fin&&horaAgenda(b.hasta)>h))}
+function puedeCerrarAgenda(){return ["admin","fisio"].includes(rolActual())}
+function etiquetaBloqueo(b){return b.desde?horaAgenda(b.desde)+"–"+horaAgenda(b.hasta):"Día completo"}
+function initAgendaBloqueos(){
+ const agenda=document.getElementById("agenda");if(!agenda||document.getElementById("amrCierresAgenda"))return;
+ const calendar=document.createElement("div");calendar.className="card";calendar.style.marginBottom="16px";
+ calendar.innerHTML='<div class="cardHead"><h2>Calendario semanal</h2><div class="row"><button type="button" class="btn light" onclick="prevWeek()">←</button><b id="amrAgendaWeek"></b><button type="button" class="btn light" onclick="nextWeek()">→</button><button type="button" class="btn ghost" onclick="goToday()">Hoy</button><button type="button" class="btn light" onclick="abrirBloqueoAgenda()">Cerrar día / horas</button></div></div><div class="calendarWrap"><div id="amrAgendaCalendar" class="calendar"></div></div>';
+ const panel=document.createElement("details");panel.id="amrCierresAgenda";panel.className="card";panel.style.marginBottom="16px";
+ panel.innerHTML='<summary style="cursor:pointer;font-weight:700">Festivos y cierres de agenda</summary><div id="amrBloqueosContenido" style="margin-top:12px"></div>';
+ agenda.prepend(calendar,panel);
+ const top=document.getElementById("weekLabel")?.parentElement;
+ if(top){const btn=document.createElement("button");btn.type="button";btn.className="btn light";btn.textContent="Cierres";btn.onclick=()=>abrirBloqueoAgenda();top.appendChild(btn)}
+}
+function actualizarModoBloqueo(){const el=document.getElementById("amrCierreHoras");if(el)el.hidden=document.getElementById("amrCierreModo")?.value!=="horas"}
+function abrirBloqueoAgenda(iso=selectedDate){
+ if(!puedeVerSeccion("agenda"))return;
+ showSection("agenda");const panel=document.getElementById("amrCierresAgenda");if(!panel)return;
+ panel.open=true;const el=document.getElementById("amrCierreFecha");if(el)el.value=iso||localISO(new Date());
+ panel.scrollIntoView({block:"start",behavior:"smooth"});
+}
+function abrirCeldaAgenda(iso,h){
+ if(bloqueoHora(iso,h)){abrirBloqueoAgenda(iso);return}
+ newCita(iso,h);
+}
+function renderBloqueosAgenda(){
+ const panel=document.getElementById("amrCierresAgenda"),box=document.getElementById("amrBloqueosContenido");if(!panel||!box)return;
+ panel.hidden=!clinicaActiva;if(!clinicaActiva){box.replaceChildren();return}
+ const oldFecha=document.getElementById("amrCierreFecha")?.value||selectedDate||localISO(new Date());
+ const oldModo=document.getElementById("amrCierreModo")?.value||"dia";
+ const oldDesde=document.getElementById("amrCierreDesde")?.value||"09:00",oldHasta=document.getElementById("amrCierreHasta")?.value||"13:00";
+ const oldMotivo=document.getElementById("amrCierreMotivo")?.value||"";
+ const municipios={padul:"Padul",lanjaron:"Lanjarón",granada:"Granada capital",andalucia:"Andalucía (sin fiestas locales)"};
+ const m=clinicaActiva.municipio_festivos;
+ const years=[...new Set(festivosOficiales.map(f=>f.fecha.slice(0,4)))].filter(anioFestivosCompleto).sort();
+ let out='<p>Calendario laboral: <strong>'+escapeFactura(municipios[m]||"Sin configurar")+'</strong>'+(years.length?' · '+years.join(", "):'')+'. Las series de Fraternidad omiten festivos y cierres.</p>';
+ if(!festivosCargados||!bloqueosCargados)out+='<p role="alert" style="color:#a12727">No se han podido cargar todos los festivos o cierres. Actualiza la página antes de agendar.</p>';
+ if(esAdmin())out+='<div class="row"><label for="amrMunicipioFestivos">Municipio</label><select id="amrMunicipioFestivos"><option value="">Seleccionar</option>'+Object.entries(municipios).map(([v,n])=>'<option value="'+v+'" '+(m===v?'selected':'')+'>'+n+'</option>').join("")+'</select><button type="button" class="btn light" onclick="guardarMunicipioFestivos()">Guardar municipio</button></div>';
+ if(puedeCerrarAgenda())out+='<div class="form" style="margin-top:12px"><label for="amrCierreFecha">Fecha</label><input id="amrCierreFecha" type="date"><label for="amrCierreModo">Cerrar</label><select id="amrCierreModo" onchange="actualizarModoBloqueo()"><option value="dia">Día completo</option><option value="horas">Tramo horario</option></select><div id="amrCierreHoras" hidden><div class="row"><label>Desde <input id="amrCierreDesde" type="time"></label><label>Hasta <input id="amrCierreHasta" type="time"></label></div></div><label for="amrCierreMotivo">Motivo (opcional)</label><input id="amrCierreMotivo" maxlength="100" placeholder="Vacaciones, consulta cerrada…"><button type="button" class="btn" onclick="guardarBloqueoAgenda()" '+(!bloqueosCargados?'disabled':'')+'>Cerrar agenda</button></div>';
+ const activos=[...bloqueosAgenda].filter(b=>b.activo).sort((a,b)=>(a.fecha+(a.desde||"")).localeCompare(b.fecha+(b.desde||"")));
+ out+='<h3 style="margin-top:18px">Cierres activos ('+activos.length+')</h3><div class="list">'+(activos.map(b=>'<div class="item"><b>'+escapeFactura(fechaFactura(b.fecha))+' · '+escapeFactura(etiquetaBloqueo(b))+'</b><p>'+escapeFactura(b.motivo)+'</p>'+(puedeCerrarAgenda()?'<button type="button" class="btn light" onclick="reabrirBloqueoAgenda('+Number(b.id)+')">Reabrir</button>':'')+'</div>').join("")||'<p>No hay cierres manuales.</p>')+'</div>';
+ box.innerHTML=out;
+ if(puedeCerrarAgenda()){document.getElementById("amrCierreFecha").value=oldFecha;document.getElementById("amrCierreModo").value=oldModo;document.getElementById("amrCierreDesde").value=oldDesde;document.getElementById("amrCierreHasta").value=oldHasta;document.getElementById("amrCierreMotivo").value=oldMotivo;actualizarModoBloqueo()}
+}
+async function guardarMunicipioFestivos(){
+ if(!esAdmin()||guardandoBloqueo)return;const m=document.getElementById("amrMunicipioFestivos")?.value;
+ if(!["padul","lanjaron","granada","andalucia"].includes(m))return alert("Selecciona municipio.");
+ if(m===clinicaActiva?.municipio_festivos)return;
+ if(!confirm("¿Cambiar el municipio de festivos para esta agenda? Las citas existentes no cambian."))return;
+ const epoch=accessEpoch;guardandoBloqueo=true;
+ try{const r=await sb.from("clinicas").update({municipio_festivos:m}).eq("id",clinicaId()).select("id").single();if(r.error)throw r.error;if(epoch===accessEpoch){await loadCloud();alert("Calendario laboral actualizado.")}}catch(e){if(epoch===accessEpoch)alert("No se pudo actualizar: "+e.message)}finally{guardandoBloqueo=false}
+}
+async function guardarBloqueoAgenda(){
+ if(!puedeCerrarAgenda()||guardandoBloqueo||!bloqueosCargados)return;
+ const v=id=>document.getElementById(id)?.value||"";
+ const fecha=v("amrCierreFecha"),horas=v("amrCierreModo")==="horas",desde=horas?v("amrCierreDesde"):null,hasta=horas?v("amrCierreHasta"):null,motivo=v("amrCierreMotivo").trim()||"Cierre de agenda";
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(fecha)||Number.isNaN(Date.parse(fecha+"T12:00:00"))||localISO(new Date(fecha+"T12:00:00"))!==fecha)return alert("Indica una fecha válida.");
+ if(horas&&(!/^([01]\d|2[0-3]):[0-5]\d$/.test(desde)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(hasta)||desde>=hasta))return alert("La hora de fin debe ser posterior a la de inicio.");
+ if(bloqueosDia(fecha).some(b=>!b.desde||!desde||(desde<horaAgenda(b.hasta)&&hasta>horaAgenda(b.desde))))return alert("Ya existe un cierre que coincide con ese tramo.");
+ const afectadas=citas.filter(c=>c.fecha===fecha&&c.estado!=="Cancelada"&&(!desde||(horaAgenda(c.hora)>=desde&&horaAgenda(c.hora)<hasta))).length;
+ if(!confirm("¿Cerrar "+fechaFactura(fecha)+" ("+(desde?desde+"–"+hasta:"día completo")+")?"+(afectadas?" Hay "+afectadas+" citas existentes: se conservarán. Revísalas por separado.":"")))return;
+ const epoch=accessEpoch;guardandoBloqueo=true;let saved=false;
+ try{const r=await sb.from("agenda_bloqueos").insert(withClinica({fecha,desde,hasta,motivo})).select("id").single();if(r.error)throw r.error;saved=true;if(epoch===accessEpoch){await loadCloud();alert("Cierre guardado. No se ha eliminado ninguna cita.")}}catch(e){if(epoch===accessEpoch)alert((saved?"Cierre guardado. Actualiza para verlo: ":"No se pudo cerrar: ")+e.message)}finally{guardandoBloqueo=false}
+}
+async function reabrirBloqueoAgenda(id){
+ if(!puedeCerrarAgenda()||guardandoBloqueo)return;const b=bloqueosAgenda.find(x=>x.id==id&&x.activo);if(!b)return;
+ if(!confirm("¿Reabrir "+fechaFactura(b.fecha)+" · "+etiquetaBloqueo(b)+"?"))return;
+ const epoch=accessEpoch;guardandoBloqueo=true;let saved=false;
+ try{const r=await sb.from("agenda_bloqueos").update({activo:false}).eq("id",Number(id)).eq("clinica_id",clinicaId()).eq("activo",true).select("id").single();if(r.error)throw r.error;saved=true;if(epoch===accessEpoch){await loadCloud();alert("Agenda reabierta. Los festivos oficiales se mantienen.")}}catch(e){if(epoch===accessEpoch)alert((saved?"Reabierto. Actualiza la página: ":"No se pudo reabrir: ")+e.message)}finally{guardandoBloqueo=false}
+}
 function renderCalendar(){
  const start=monday(addDays(new Date(),weekOffset*7)); const days=[0,1,2,3,4,5,6].map(i=>addDays(start,i));
  weekLabel.textContent=`${days[0].toLocaleDateString("es-ES",{day:"2-digit",month:"short"})} - ${days[6].toLocaleDateString("es-ES",{day:"2-digit",month:"short",year:"numeric"})}`;
+ const agendaWeek=document.getElementById("amrAgendaWeek");if(agendaWeek)agendaWeek.textContent=weekLabel.textContent;
  const hours=[]; for(let h=8;h<=20;h++)hours.push(String(h).padStart(2,"0")+":00");
  let out='<div class="calHead"></div>'; const today=localISO(new Date());
- days.forEach(d=>{const iso=localISO(d); out+=`<div class="calHead ${iso===today?'today':''}">${d.toLocaleDateString("es-ES",{weekday:"short",day:"2-digit",month:"short"})}<small>${iso}</small></div>`});
- hours.forEach(h=>{out+=`<div class="time">${h}</div>`; days.forEach((d,di)=>{const iso=localISO(d); const arr=citas.filter(c=>c.fecha===iso&&String(c.hora||"").slice(0,2)===h.slice(0,2)); out+=`<div class="cell" onclick="newCita('${iso}','${h}')">`; arr.forEach((c,idx)=>{const p=paciente(c.paciente_id); out+=`<div class="event" onclick="event.stopPropagation();editCita(${Number(c.id)})"><b>${escapeFactura(c.hora)} · ${escapeFactura(p.nombre||'Paciente')}</b><span>${escapeFactura(c.motivo||'Tratamiento')} · ${estadoSesion(c)}</span></div>`}); out+='</div>'})});
- weeklyCalendar.innerHTML=out;
+ days.forEach(d=>{const iso=localISO(d),fs=festivosDia(iso),bs=bloqueosDia(iso),full=bs.some(b=>!b.desde);const labels=[...fs.map(f=>f.nombre),...bs.map(b=>"Cerrado: "+etiquetaBloqueo(b)),...(!anioFestivosCompleto(iso.slice(0,4))?["Festivos sin actualizar"]:[])];out+=`<div class="calHead ${iso===today?'today':''}" style="${full?'background:#e5e0eb;color:#47375b;':fs.length?'background:#fce6e5;color:#8f2d2d;':bs.length?'background:#eee9f4;color:#47375b;':''}"><button type="button" title="Ver cierres de este día" onclick="abrirBloqueoAgenda('${iso}')" style="background:none;color:inherit;border:0;padding:0;cursor:pointer;font:inherit">${d.toLocaleDateString("es-ES",{weekday:"short",day:"2-digit",month:"short"})}</button><small>${iso}</small>${labels.map(x=>'<small style="white-space:normal;font-weight:650">'+escapeFactura(x)+'</small>').join('')}</div>`});
+ hours.forEach(h=>{out+=`<div class="time">${h}</div>`; days.forEach(d=>{const iso=localISO(d),fs=festivosDia(iso),b=bloqueoCelda(iso,h);const arr=citas.filter(c=>c.fecha===iso&&String(c.hora||"").slice(0,2)===h.slice(0,2));out+=`<div class="cell" style="${b?'background:repeating-linear-gradient(135deg,#e9e3ee99,#e9e3ee99 7px,#f6f1f999 7px,#f6f1f999 14px);':fs.length?'background:#fce6e566;':''}" onclick="abrirCeldaAgenda('${iso}','${h}')">`;if(b&&!arr.length)out+=`<small style="color:#594369;font-weight:600">${escapeFactura(b.desde?etiquetaBloqueo(b):"Cerrado")}</small>`;arr.forEach(c=>{const p=paciente(c.paciente_id);out+=`<div class="event" onclick="event.stopPropagation();editCita(${Number(c.id)})"><b>${escapeFactura(c.hora)} · ${escapeFactura(p.nombre||'Paciente')}</b><span>${escapeFactura(c.motivo||'Tratamiento')} · ${estadoSesion(c)}</span></div>`});out+='</div>'})});
+ weeklyCalendar.innerHTML=out;const ag=document.getElementById('amrAgendaCalendar');if(ag)ag.innerHTML=out;
 }
-function renderToday(){const today=selectedDate; const arr=citas.filter(c=>c.fecha===today).sort((a,b)=>String(a.hora).localeCompare(String(b.hora))); todayList.innerHTML=arr.map(c=>citaItem(c)).join("")||"<p>No hay citas.</p>"}
+function renderToday(){const today=selectedDate; const arr=citas.filter(c=>c.fecha===today).sort((a,b)=>String(a.hora).localeCompare(String(b.hora))); todayList.innerHTML=[...festivosDia(today).map(f=>"Festivo: "+f.nombre),...bloqueosDia(today).map(b=>"Cierre: "+etiquetaBloqueo(b)+" · "+b.motivo)].map(s=>`<div class="item" style="background:#fce6e5;color:#743b45">${escapeFactura(s)}</div>`).join("")+(arr.map(c=>citaItem(c)).join("")||"<p>No hay citas.</p>")}
 function estadoSesion(c){
  if(c.estado!=="Realizada")return escapeFactura(c.estado||"Sin confirmar");
  if(esRecepcion())return "Realizada";
@@ -211,7 +292,7 @@ function estadoSesion(c){
 function citaItem(c){
  const p=paciente(c.paciente_id),id=Number(c.id);
  const confirmar=["admin","fisio"].includes(rolActual())&&["Confirmada","Pendiente"].includes(c.estado);
- return `<div class="item"><b>${escapeFactura(c.hora)} · ${escapeFactura(p.nombre||"Paciente")}</b><p>${escapeFactura(c.fecha)} · ${escapeFactura(c.motivo||"")} · ${eur(c.precio)} · ${estadoSesion(c)}${c.tratamiento_mutua_id?" · Fraternidad":""}</p><div class="row"><button class="btn light" onclick="editCita(${id})">Editar</button>${confirmar?`<button class="btn light" onclick="confirmarSesion(${id})">Confirmar sesión</button>`:""}${esAdmin()&&c.estado_pago!=="pagado"&&!c.tratamiento_mutua_id?`<button class="btn ghost" onclick="deleteCita(${id})">Borrar</button>`:""}</div></div>`
+ return `<div class="item"><b>${escapeFactura(c.hora)} · ${escapeFactura(p.nombre||"Paciente")}</b><p>${escapeFactura(c.fecha)} · ${escapeFactura(c.motivo||"")} · ${eur(c.precio)} · ${estadoSesion(c)}${c.tratamiento_mutua_id?" · Fraternidad":""}${c.estado!=="Cancelada"&&bloqueoHora(c.fecha,c.hora)?" · ⚠ Cierre de agenda":""}${festivosDia(c.fecha).length?" · Festivo":""}</p><div class="row"><button class="btn light" onclick="editCita(${id})">Editar</button>${confirmar?`<button class="btn light" onclick="confirmarSesion(${id})">Confirmar sesión</button>`:""}${esAdmin()&&c.estado_pago!=="pagado"&&!c.tratamiento_mutua_id?`<button class="btn ghost" onclick="deleteCita(${id})">Borrar</button>`:""}</div></div>`
 }
 function confirmarSesion(id){
  if(!["admin","fisio"].includes(rolActual())||guardandoCita)return;
@@ -284,6 +365,12 @@ async function saveCita(){
  }
  if(!data.paciente_id)return alert("Selecciona paciente");
  if(!data.fecha||!data.hora)return alert("Indica fecha y hora");
+ const nuevoTramo=!original||original.fecha!==data.fecha||horaAgenda(original.hora)!==horaAgenda(data.hora)||original.estado==="Cancelada";
+ if(nuevoTramo&&data.estado!=="Cancelada"){
+   if(!bloqueosCargados||!festivosCargados)return alert("No se ha podido comprobar el calendario. Actualiza la página antes de agendar.");
+   const b=bloqueoHora(data.fecha,data.hora);if(b)return alert("Agenda cerrada: "+etiquetaBloqueo(b)+" · "+b.motivo+". Elige otra fecha/hora o reabre el cierre.");
+   const fs=festivosDia(data.fecha);if(fs.length&&!confirm("Es festivo: "+fs.map(f=>f.nombre).join(", ")+". ¿Quieres agendar esta cita excepcionalmente?"))return;
+ }
  if(!Number.isFinite(data.precio)||data.precio<0)return alert("Indica un precio válido.");
  if(data.estado_pago==="pagado"&&original?.estado_pago!=="pagado"&&!confirm("¿Registrar esta sesión como pagada? El cobro quedará protegido."))return;
  guardandoCita=true;
@@ -1204,7 +1291,7 @@ function renderMutuaPaciente(){
  <p>Realizadas: <b>${done.length}</b> · Programadas: <b>${pending.length}</b> · Por agendar: <b>${remaining}</b></p>
  <p>Importe realizado: <b>${dineroFactura(total)} €</b> · Neto previsto: <b>${dineroFactura(net)} €</b></p>
  ${rows.length?`<details><summary>Ver sesiones de este expediente (${rows.length})</summary><div class="list">${rows.slice().sort((a,b)=>a.fecha.localeCompare(b.fecha)||String(a.hora).localeCompare(String(b.hora))).map(c=>`<div class="item"><b>${escapeFactura(fechaFactura(c.fecha))} · ${escapeFactura(c.hora)}</b><p>${estadoSesion(c)}</p><button class="btn light" type="button" onclick="editCita(${Number(c.id)})">Abrir en agenda</button></div>`).join("")}</div></details>`:""}
- ${canEdit&&t.estado==="activo"?`<hr><h4>Programar sesiones</h4>${remaining>0?`<div class="form"><label>Primera fecha<input type="date" id="amrMutuaInicio" min="${localISO(new Date())}" value="${localISO(new Date())}"></label><label>Hora de cada cita<input type="time" id="amrMutuaHora" value="09:00"></label><label>Número de sesiones<input type="number" id="amrMutuaCantidad" min="1" max="${remaining}" value="${remaining}"></label><label>Festivos o cierres que se excluyen<input id="amrMutuaExcluir" placeholder="AAAA-MM-DD, AAAA-MM-DD"></label><p>Se saltan sábados, domingos y las fechas indicadas. Comprueba los festivos de la clínica.</p><button type="button" class="btn light" onclick="previsualizarMutua()">Previsualizar fechas</button><div id="amrMutuaPreview" role="status"></div><button type="button" class="btn" id="amrMutuaAgendar" onclick="programarMutua()" disabled>Agendar sesiones</button></div>`:"<p>Todas las sesiones autorizadas están programadas o realizadas.</p>"}<hr><button type="button" class="btn" onclick="altaMutua()" ${done.length===0||pending.length>0?"disabled":""}>Dar alta al tratamiento</button>${pending.length?'<p>Confirma o cancela las sesiones pendientes antes del alta.</p>':""}`:""}
+ ${canEdit&&t.estado==="activo"?`<hr><h4>Programar sesiones</h4>${remaining>0?`<div class="form"><label>Primera fecha<input type="date" id="amrMutuaInicio" min="${localISO(new Date())}" value="${localISO(new Date())}"></label><label>Hora de cada cita<input type="time" id="amrMutuaHora" value="09:00"></label><label>Número de sesiones<input type="number" id="amrMutuaCantidad" min="1" max="${remaining}" value="${remaining}"></label><label>Festivos o cierres que se excluyen<input id="amrMutuaExcluir" placeholder="AAAA-MM-DD, AAAA-MM-DD"></label><p>Se saltan sábados, domingos, festivos oficiales del municipio, cierres en esa hora y fechas que indiques.</p><button type="button" class="btn light" onclick="previsualizarMutua()">Previsualizar fechas</button><div id="amrMutuaPreview" role="status"></div><button type="button" class="btn" id="amrMutuaAgendar" onclick="programarMutua()" disabled>Agendar sesiones</button></div>`:"<p>Todas las sesiones autorizadas están programadas o realizadas.</p>"}<hr><button type="button" class="btn" onclick="altaMutua()" ${done.length===0||pending.length>0?"disabled":""}>Dar alta al tratamiento</button>${pending.length?'<p>Confirma o cancela las sesiones pendientes antes del alta.</p>':""}`:""}
  ${t.estado==="alta"?`<hr><h4>Factura del tratamiento</h4>${invoice?`<p>Factura ${escapeFactura(invoice.numero)} · ${invoice.estado_cobro==="pagada"?"Pagada":"Pendiente de cobro"} · ${dineroFactura(invoice.total_liquido)} €</p><button class="btn light" type="button" onclick="abrirFacturaMutua(${Number(invoice.id)})">Ver factura</button>`:esAdmin()?`<p>${done.length} × 19,00 € = ${dineroFactura(total)} €<br>Retención 15 %: −${dineroFactura(irpf)} €<br><b>Total a cobrar: ${dineroFactura(net)} €</b></p><label>Número de factura<input id="amrMutuaNumero" maxlength="100" placeholder="Número correlativo"></label><button class="btn" type="button" onclick="crearFacturaMutua()">Emitir factura</button>`:"<p>Administración puede emitir la factura.</p>"}`:""}`:""}
  `;
 }
@@ -1219,11 +1306,12 @@ async function guardarExpedienteMutua(){
  try{const data={expediente:exp,sesiones_autorizadas:n},r=await(t?sb.from("tratamientos_mutua").update(data).eq("id",t.id).eq("clinica_id",clinicaId()).eq("estado","activo"):sb.from("tratamientos_mutua").insert(withClinica({...data,paciente_id:p.id}))).select("id").single();if(r.error||!r.data?.id)throw r.error||Error("No se confirmó el expediente");if(epoch!==accessEpoch)return;mutuaSeleccionada=r.data.id;await loadCloud();alert("Expediente guardado.");}catch(e){if(epoch===accessEpoch)alert("No se pudo confirmar el expediente: "+e.message);}finally{guardandoMutua=false}
 }
 
-function fechasMutua(inicio,n,excluir){
+function fechasMutua(inicio,n,excluir,hora){
+ if(!festivosCargados||!bloqueosCargados||!clinicaActiva?.municipio_festivos)throw Error('Configura o actualiza el calendario laboral en Agenda.');
  if(!/^\d{4}-\d{2}-\d{2}$/.test(inicio)||!Number.isInteger(n)||n<1||n>100)throw Error("Revisa la fecha y el número de sesiones.");
  let d=new Date(inicio+"T12:00:00");if(Number.isNaN(d.getTime())||localISO(d)!==inicio)throw Error("Fecha de inicio inválida.");
  const omit=new Set(excluir);const result=[];
- for(let i=0;i<730&&result.length<n;i++,d=addDays(d,1)){if(d.getDay()!==0&&d.getDay()!==6&&!omit.has(localISO(d)))result.push(localISO(d))}
+ for(let i=0;i<730&&result.length<n;i++,d=addDays(d,1)){const iso=localISO(d);if(!anioFestivosCompleto(d.getFullYear()))throw Error("Calendario oficial de "+d.getFullYear()+" aún no disponible.");if(d.getDay()!==0&&d.getDay()!==6&&!omit.has(iso)&&!festivosDia(iso).length&&!bloqueoHora(iso,hora))result.push(iso)}
  if(result.length!==n)throw Error("No hay suficientes días disponibles.");
  return result;
 }
@@ -1234,7 +1322,7 @@ function leerPlanMutua(){
  const inicio=val("amrMutuaInicio"),hora=val("amrMutuaHora"),n=Number(val("amrMutuaCantidad")),excluir=[...new Set(val("amrMutuaExcluir").split(/[\s,;]+/).filter(Boolean))];
  if(inicio<localISO(new Date())||!/^([01]\d|2[0-3]):[0-5]\d$/.test(hora)||excluir.length>400||excluir.some(x=>!/^\d{4}-\d{2}-\d{2}$/.test(x)||Number.isNaN(Date.parse(x+"T12:00:00"))||localISO(new Date(x+"T12:00:00"))!==x))throw Error("Revisa fecha, hora y exclusiones (AAAA-MM-DD).");
  const resto=Number(t.sesiones_autorizadas)-citas.filter(c=>c.tratamiento_mutua_id==t.id&&c.estado!=="Cancelada").length;if(n>resto)throw Error("Superas las sesiones autorizadas restantes.");
- const fechas=fechasMutua(inicio,n,excluir);
+ const fechas=fechasMutua(inicio,n,excluir,hora);
  const choque=citas.find(c=>c.estado!=="Cancelada"&&fechas.includes(c.fecha)&&(String(c.hora||"").slice(0,5)===hora||c.tratamiento_mutua_id==t.id));
  if(choque)throw Error("Hay una cita que coincide el "+fechaFactura(choque.fecha)+". Cambia la hora o excluye ese día.");
  return {tid:t.id,inicio,hora,n,excluir,fechas};
@@ -1250,7 +1338,7 @@ async function programarMutua(){
  let plan;try{plan=leerPlanMutua();if(!mutuaPlan||JSON.stringify(mutuaPlan)!==JSON.stringify(plan))throw Error("Previsualiza las fechas antes de agendar.");}catch(e){alert(e.message);return}
  if(!confirm("¿Agendar "+plan.n+" sesiones? Del "+fechaFactura(plan.fechas[0])+" al "+fechaFactura(plan.fechas.at(-1))+" a las "+plan.hora+"."))return;
  const epoch=accessEpoch;guardandoMutua=true;
- try{const r=await sb.rpc("amr_programar_mutua",{p_clinica_id:clinicaId(),p_tratamiento_id:plan.tid,p_inicio:plan.inicio,p_hora:plan.hora,p_cantidad:plan.n,p_excluir:plan.excluir});if(r.error)throw r.error;if(!Array.isArray(r.data)||r.data.length!==plan.n)throw Error("No se confirmó la serie");if(epoch!==accessEpoch)return;await loadCloud();alert(plan.n+" sesiones guardadas en la agenda.");}catch(e){if(epoch===accessEpoch)alert("No se pudo confirmar la serie: "+e.message+". Actualiza antes de reintentar.");}finally{guardandoMutua=false}
+ try{const r=await sb.rpc("amr_programar_mutua_festivos",{p_clinica_id:clinicaId(),p_tratamiento_id:plan.tid,p_inicio:plan.inicio,p_hora:plan.hora,p_cantidad:plan.n,p_excluir:plan.excluir,p_fechas_previstas:plan.fechas});if(r.error)throw r.error;if(!Array.isArray(r.data)||r.data.length!==plan.n)throw Error("No se confirmó la serie");if(epoch!==accessEpoch)return;await loadCloud();alert(plan.n+" sesiones guardadas en la agenda.");}catch(e){if(epoch===accessEpoch)alert("No se pudo confirmar la serie: "+e.message+". Actualiza antes de reintentar.");}finally{guardandoMutua=false}
 }
 
 async function altaMutua(){
