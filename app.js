@@ -273,6 +273,16 @@ async function reabrirBloqueoAgenda(id){
  const epoch=accessEpoch;guardandoBloqueo=true;let saved=false;
  try{const r=await sb.from("agenda_bloqueos").update({activo:false}).eq("id",Number(id)).eq("clinica_id",clinicaId()).eq("activo",true).select("id").single();if(r.error)throw r.error;saved=true;if(epoch===accessEpoch){await loadCloud();alert("Agenda reabierta. Los festivos oficiales se mantienen.")}}catch(e){if(epoch===accessEpoch)alert((saved?"Reabierto. Actualiza la página: ":"No se pudo reabrir: ")+e.message)}finally{guardandoBloqueo=false}
 }
+function editarCitaCalendario(id){
+ if(guardandoCita)return;
+ editCita(id);
+ document.getElementById("citaFormTitulo")?.scrollIntoView?.({block:"start",behavior:"smooth"});
+}
+function accionesCitaCalendario(c){
+ const id=Number(c.id);
+ const puedeEditar=["admin","fisio","recepcion"].includes(rolActual())&&c.estado_pago!=="pagado"&&(!c.tratamiento_mutua_id||tratamientosMutua.some(t=>t.id==c.tratamiento_mutua_id&&t.estado==="activo"));
+ return `<div class="event-actions"><button type="button" class="event-action event-edit" title="${puedeEditar?"Modificar cita":"Ver cita"}" aria-label="${puedeEditar?"Modificar cita":"Ver cita"}" onclick="event.stopPropagation();editarCitaCalendario(${id})">${puedeEditar?"Editar":"Ver"}</button>${citaPuedeQuitar(c)?`<button type="button" class="event-action event-cancel" title="Cancelar cita y liberar horario" aria-label="Cancelar cita" onclick="event.stopPropagation();retirarCita(${id},true)">Cancelar</button>`:""}</div>`;
+}
 function renderCalendar(){
  const start=monday(addDays(new Date(),weekOffset*7)); const days=[0,1,2,3,4,5,6].map(i=>addDays(start,i));
  weekLabel.textContent=`${days[0].toLocaleDateString("es-ES",{day:"2-digit",month:"short"})} - ${days[6].toLocaleDateString("es-ES",{day:"2-digit",month:"short",year:"numeric"})}`;
@@ -280,7 +290,7 @@ function renderCalendar(){
  const hours=[]; for(let h=8;h<=20;h++)hours.push(String(h).padStart(2,"0")+":00");
  let out='<div class="calHead"></div>'; const today=localISO(new Date());
  days.forEach(d=>{const iso=localISO(d),fs=festivosDia(iso),bs=bloqueosDia(iso),full=bs.some(b=>!b.desde);const labels=[...fs.map(f=>f.nombre),...bs.map(b=>"Cerrado: "+etiquetaBloqueo(b)),...(!anioFestivosCompleto(iso.slice(0,4))?["Festivos sin actualizar"]:[])];out+=`<div class="calHead ${iso===today?'today':''}" style="${full?'background:#e5e0eb;color:#47375b;':fs.length?'background:#fce6e5;color:#8f2d2d;':bs.length?'background:#eee9f4;color:#47375b;':''}"><button type="button" title="Ver cierres de este día" onclick="abrirBloqueoAgenda('${iso}')" style="background:none;color:inherit;border:0;padding:0;cursor:pointer;font:inherit">${d.toLocaleDateString("es-ES",{weekday:"short",day:"2-digit",month:"short"})}</button><small>${iso}</small>${labels.map(x=>'<small style="white-space:normal;font-weight:650">'+escapeFactura(x)+'</small>').join('')}</div>`});
- hours.forEach(h=>{out+=`<div class="time">${h}</div>`; days.forEach(d=>{const iso=localISO(d),fs=festivosDia(iso),b=bloqueoCelda(iso,h);const arr=citas.filter(c=>c.estado!=="Cancelada"&&c.fecha===iso&&String(c.hora||"").slice(0,2)===h.slice(0,2));out+=`<div class="cell" style="${b?'background:repeating-linear-gradient(135deg,#e9e3ee99,#e9e3ee99 7px,#f6f1f999 7px,#f6f1f999 14px);':fs.length?'background:#fce6e566;':''}" onclick="abrirCeldaAgenda('${iso}','${h}')">`;if(b&&!arr.length)out+=`<small style="color:#594369;font-weight:600">${escapeFactura(b.desde?etiquetaBloqueo(b):"Cerrado")}</small>`;arr.forEach(c=>{const p=paciente(c.paciente_id);out+=`<div class="event" onclick="event.stopPropagation();editCita(${Number(c.id)})"><b>${escapeFactura(c.hora)} · ${escapeFactura(p.nombre||'Paciente')}</b><span>${escapeFactura(c.motivo||'Tratamiento')} · ${estadoSesion(c)}</span></div>`});out+='</div>'})});
+ hours.forEach(h=>{out+=`<div class="time">${h}</div>`; days.forEach(d=>{const iso=localISO(d),fs=festivosDia(iso),b=bloqueoCelda(iso,h);const arr=citas.filter(c=>c.estado!=="Cancelada"&&c.fecha===iso&&String(c.hora||"").slice(0,2)===h.slice(0,2));out+=`<div class="cell" style="${b?'background:repeating-linear-gradient(135deg,#e9e3ee99,#e9e3ee99 7px,#f6f1f999 7px,#f6f1f999 14px);':fs.length?'background:#fce6e566;':''}" onclick="abrirCeldaAgenda('${iso}','${h}')">`;if(b&&!arr.length)out+=`<small style="color:#594369;font-weight:600">${escapeFactura(b.desde?etiquetaBloqueo(b):"Cerrado")}</small>`;arr.forEach(c=>{const p=paciente(c.paciente_id);out+=`<div class="event" onclick="event.stopPropagation();editarCitaCalendario(${Number(c.id)})"><b>${escapeFactura(c.hora)} · ${escapeFactura(p.nombre||'Paciente')}</b><span>${escapeFactura(c.motivo||'Tratamiento')} · ${estadoSesion(c)}</span>${accionesCitaCalendario(c)}</div>`});out+='</div>'})});
  weeklyCalendar.innerHTML=out;const ag=document.getElementById('amrAgendaCalendar');if(ag)ag.innerHTML=out;
 }
 function renderToday(){const today=selectedDate; const arr=citas.filter(c=>c.estado!=="Cancelada"&&c.fecha===today).sort((a,b)=>String(a.hora).localeCompare(String(b.hora))); todayList.innerHTML=[...festivosDia(today).map(f=>"Festivo: "+f.nombre),...bloqueosDia(today).map(b=>"Cierre: "+etiquetaBloqueo(b)+" · "+b.motivo)].map(s=>`<div class="item" style="background:#fce6e5;color:#743b45">${escapeFactura(s)}</div>`).join("")+(arr.map(c=>citaItem(c)).join("")||"<p>No hay citas.</p>")}
@@ -436,16 +446,16 @@ function actualizarQuitarCita(){
  btn.hidden=!citaPuedeQuitar(c);btn.textContent=c?.tratamiento_mutua_id||!esAdmin()?"Cancelar cita y liberar hueco":"Borrar cita";
  aviso.textContent=box.hidden?"":!citaPuedeQuitar(c)?(c.estado==="Cancelada"?"Cita cancelada; no ocupa hueco en la agenda.":"Las sesiones realizadas, firmadas, con cobro o de expediente cerrado quedan protegidas."):(c.tratamiento_mutua_id||!esAdmin()?"Se conserva como cancelada en el historial; el hueco queda libre.":"Se borra si no tiene recordatorios asociados; si los tiene, se conserva como cancelada.");
 }
-async function retirarCita(id){
+async function retirarCita(id,soloCancelar=false){
  if(guardandoCita)return;
  const c=citas.find(x=>x.id==id);if(!citaPuedeQuitar(c))return alert("No se puede retirar esta cita: está realizada, firmada, con cobro o no tienes permiso.");
- const cancelar=c.tratamiento_mutua_id||!esAdmin();
+ const cancelar=soloCancelar||c.tratamiento_mutua_id||!esAdmin();
  const pregunta=cancelar?"¿Cancelar esta cita y liberar su hueco?\nSe conservará en el historial.":"¿Borrar esta cita de la agenda?\nSi tiene recordatorios asociados, se conservará como cancelada.";
  if(!confirm(pregunta+"\n"+fechaFactura(c.fecha)+" · "+c.hora))return;
  const epoch=accessEpoch;guardandoCita=true;let resultado=null;
  try{
-  const r=await sb.rpc("amr_retirar_cita",{p_clinica_id:clinicaId(),p_cita_id:Number(c.id),p_paciente_id:c.paciente_id,p_fecha:c.fecha,p_hora:c.hora,p_estado:c.estado});
-  if(r.error)throw r.error;if(!["borrada","cancelada"].includes(r.data))throw Error("No se confirmó la operación");
+  const r=await sb.rpc(soloCancelar?"amr_cancelar_cita_calendario":"amr_retirar_cita",{p_clinica_id:clinicaId(),p_cita_id:Number(c.id),p_paciente_id:c.paciente_id,p_fecha:c.fecha,p_hora:c.hora,p_estado:c.estado});
+  if(r.error)throw r.error;if(!(soloCancelar?["cancelada"]:["borrada","cancelada"]).includes(r.data))throw Error("No se confirmó la operación");
   resultado=r.data;if(epoch!==accessEpoch)return;
   // Actualizar de inmediato, incluso si falla la recarga posterior.
   if(resultado==="borrada")citas=citas.filter(x=>x.id!=id);else citas=citas.map(x=>x.id==id?{...x,estado:"Cancelada"}:x);
