@@ -3,6 +3,7 @@ const rolesPermitidos=["admin","fisio","recepcion","supervisor"];
 function limpiarAcceso(){
  accessEpoch++;
  renderSesionesPaciente(null);
+ const cobros=document.getElementById("amrCobros");if(cobros)cobros.hidden=true;
  const panel=document.getElementById("amrSesionesPanel");if(panel)panel.open=false;
  facturaVisible=null;revisionFacturas++;revisionWa++;
  const permisoWa=document.getElementById("waPermiso");if(permisoWa)permisoWa.checked=false;
@@ -201,6 +202,25 @@ function renderToday(){const today=selectedDate; const arr=citas.filter(c=>c.fec
 function citaItem(c){const p=paciente(c.paciente_id);return `<div class="item"><b>${c.hora} · ${p.nombre||"Paciente"}</b><p>${c.fecha} · ${c.motivo||""} · ${eur(c.precio)} · ${c.estado||""}</p><div class="row"><button class="btn light" onclick="editCita(${c.id})">Editar</button>${esAdmin()?`<button class="btn ghost" onclick="deleteCita(${c.id})">Borrar</button>`:""}</div></div>`}
 function renderCitas(){allCitas.innerHTML=[...citas].sort((a,b)=>(b.fecha+b.hora).localeCompare(a.fecha+a.hora)).slice(0,80).map(citaItem).join("")||"<p>Sin citas.</p>"}
 let guardandoCita=false, citaEditId=null;
+function initCobrosAgenda(){
+ const estado=document.getElementById("citaEstado");if(!estado||document.getElementById("amrCobros"))return;
+ const box=document.createElement("fieldset");box.id="amrCobros";box.hidden=true;
+ box.innerHTML='<legend>Cobro de sesión</legend><label>Estado del pago<select id="amrPago"><option value="">Sin verificar</option><option value="pendiente">Pendiente de pago</option><option value="pagado">Pagada</option></select></label><label>Método<select id="amrMetodo"><option value="">Seleccionar</option><option value="efectivo">Efectivo</option><option value="tarjeta">Tarjeta</option><option value="bizum">Bizum</option><option value="transferencia">Transferencia</option></select></label><label>Fecha de cobro<input type="date" id="amrFechaPago"></label>';
+ estado.insertAdjacentElement("afterend",box);
+ estado.addEventListener("change",()=>{if(estado.value==="Realizada"&&!document.getElementById("amrPago").value)document.getElementById("amrPago").value="pendiente";actualizarCobrosAgenda();});
+ document.getElementById("amrPago").addEventListener("change",actualizarCobrosAgenda);
+}
+function actualizarCobrosAgenda(){
+ const box=document.getElementById("amrCobros");if(!box)return;
+ box.hidden=!clinicaActiva||!["admin","fisio"].includes(rolActual())||citaEstado.value!=="Realizada";
+ const paid=document.getElementById("amrPago").value==="pagado";
+ for(const id of ["amrMetodo","amrFechaPago"])document.getElementById(id).disabled=!paid;
+}
+function cargarCobroAgenda(c){
+ initCobrosAgenda();const p=document.getElementById("amrPago");if(!p)return;
+ p.value=c?.estado_pago||"";document.getElementById("amrMetodo").value=c?.metodo_pago||"";document.getElementById("amrFechaPago").value=c?.fecha_pago||"";actualizarCobrosAgenda();
+}
+
 function newCita(fecha=localISO(new Date()), hora="09:00"){
  if(guardandoCita)return;
  citaEditId=null;
@@ -208,7 +228,7 @@ function newCita(fecha=localISO(new Date()), hora="09:00"){
  const titulo=document.getElementById?.("citaFormTitulo");
  if(titulo)titulo.textContent="Nueva cita";
  citaFecha.value=fecha;citaHora.value=hora;citaPaciente.value=selectedPacienteId||"";
- citaMotivo.value="";citaPrecio.value=35;citaEstado.value="Confirmada";
+ citaMotivo.value="";citaPrecio.value=35;citaEstado.value="Confirmada";cargarCobroAgenda(null);
  showSection("agenda");
 }
 function editCita(id){
@@ -219,13 +239,20 @@ function editCita(id){
  if(titulo)titulo.textContent="Editando cita: "+c.fecha+" "+c.hora;
  showSection("agenda");citaId.value=c.id;citaPaciente.value=c.paciente_id;
  citaFecha.value=c.fecha;citaHora.value=c.hora;citaMotivo.value=c.motivo||"";
- citaPrecio.value=c.precio??35;citaEstado.value=c.estado||"Confirmada";
+ citaPrecio.value=c.precio??35;citaEstado.value=c.estado||"Confirmada";cargarCobroAgenda(c);
 }
 async function saveCita(){
  if(guardandoCita)return;
  if(!["admin","fisio","recepcion"].includes(rolActual()))return alert("Tu perfil no permite guardar citas.");
  const id=citaEditId;
  const data={paciente_id:Number(citaPaciente.value),fecha:citaFecha.value,hora:citaHora.value,motivo:citaMotivo.value,precio:Number(citaPrecio.value||0),estado:citaEstado.value};
+ if(!esRecepcion()&&document.getElementById("amrPago")){
+ const pago=data.estado==="Realizada"?document.getElementById("amrPago").value||null:null;
+ const metodo=pago==="pagado"?document.getElementById("amrMetodo").value:null;
+ const fecha=pago==="pagado"?document.getElementById("amrFechaPago").value:null;
+ if(pago==="pagado"&&(!metodo||!fecha))return alert("Indica método y fecha de cobro.");
+ Object.assign(data,{estado_pago:pago,metodo_pago:metodo,fecha_pago:fecha});
+ }
  if(!data.paciente_id)return alert("Selecciona paciente");
  if(!data.fecha||!data.hora)return alert("Indica fecha y hora");
  guardandoCita=true;
@@ -236,7 +263,7 @@ async function saveCita(){
      const {motivo,...allowed}=data;
      r=await sb.rpc("amr_recepcion_citas",{p_clinica_id:clinicaId(),p_accion:id?"modificar":"crear",p_datos:{...allowed,...(id?{id:Number(id)}:{})}});
    }else{
-     const query=id?sb.from("citas").update(data).eq("id",Number(id)):sb.from("citas").insert(withClinica(data));
+     const query=id?sb.from("citas").update(data).eq("id",Number(id)).eq("clinica_id",clinicaId()):sb.from("citas").insert(withClinica(data));
      r=await query.select("id").single();
    }
    if(r.error){
