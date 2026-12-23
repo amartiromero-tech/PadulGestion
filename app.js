@@ -8,7 +8,7 @@ function limpiarAcceso(){
  facturaVisible=null;revisionFacturas++;revisionWa++;
  const permisoWa=document.getElementById("waPermiso");if(permisoWa)permisoWa.checked=false;
  pacientes=[];citas=[];consentimientos=[];firmasSesiones=[];historias=[];facturas=[];usuariosClinica=[];logsSistema=[];
- usuarioClinica=null;clinicaActiva=null;selectedPacienteId=null;citaEditId=null;
+ usuarioClinica=null;clinicaActiva=null;selectedPacienteId=null;citaEditId=null;citaOriginal=null;
  localStorage.removeItem("amr_bypass");localStorage.removeItem("clinica_id");
  const password=document.getElementById("loginPassword");if(password)password.value="";
  document.querySelectorAll(".section input,.section textarea,.section select").forEach(el=>{el.value=""});
@@ -105,7 +105,7 @@ function localISO(d){const x=new Date(d);return `${x.getFullYear()}-${String(x.g
 function addDays(d,n){const x=new Date(d);x.setDate(x.getDate()+n);return x}
 function monday(d){const x=new Date(d);const day=x.getDay();x.setDate(x.getDate()-day+(day===0?-6:1));x.setHours(0,0,0,0);return x}
 function paciente(id){return pacientes.find(p=>p.id==id)||{}}
-function eur(n){return `${Number(n||0).toFixed(0)}€`}
+function eur(n){return `${Number(n||0).toFixed(2)} €`}
 
 async function init(){
  if(sb.auth.onAuthStateChange)sb.auth.onAuthStateChange((event,session)=>{
@@ -170,11 +170,12 @@ function showSection(id, btn){
 }
 
 function render(){
+ initCobrosAgenda();actualizarCobrosAgenda();
  renderSesionesPaciente(document.getElementById("pacienteId")?.value);
  fillSelects(); renderDashboard(); renderCalendar(); renderToday(); renderCitas(); renderPacientes(); renderLegalHistory(); loadHistoriaToForm(); renderFacturas();
 }
 function fillSelects(){
- const opts=pacientes.map(p=>`<option value="${p.id}">${p.nombre}</option>`).join("");
+ const opts=pacientes.map(p=>`<option value="${Number(p.id)}">${escapeFactura(p.nombre)}</option>`).join("");
  ["citaPaciente","histPaciente","legalPaciente","facPaciente"].forEach(id=>{const el=document.getElementById(id); if(el){const old=el.value; el.innerHTML='<option value="">Seleccionar paciente</option>'+opts; if(old)el.value=old; else if(selectedPacienteId)el.value=selectedPacienteId;}});
  if(!citaFecha.value)citaFecha.value=selectedDate;
 }
@@ -195,26 +196,45 @@ function renderCalendar(){
  const hours=[]; for(let h=8;h<=20;h++)hours.push(String(h).padStart(2,"0")+":00");
  let out='<div class="calHead"></div>'; const today=localISO(new Date());
  days.forEach(d=>{const iso=localISO(d); out+=`<div class="calHead ${iso===today?'today':''}">${d.toLocaleDateString("es-ES",{weekday:"short",day:"2-digit",month:"short"})}<small>${iso}</small></div>`});
- hours.forEach(h=>{out+=`<div class="time">${h}</div>`; days.forEach((d,di)=>{const iso=localISO(d); const arr=citas.filter(c=>c.fecha===iso&&String(c.hora||"").slice(0,2)===h.slice(0,2)); out+=`<div class="cell" onclick="newCita('${iso}','${h}')">`; arr.forEach((c,idx)=>{const p=paciente(c.paciente_id); out+=`<div class="event" onclick="event.stopPropagation();editCita(${c.id})"><b>${c.hora} · ${p.nombre||'Paciente'}</b><span>${c.motivo||'Tratamiento'}</span></div>`}); out+='</div>'})});
+ hours.forEach(h=>{out+=`<div class="time">${h}</div>`; days.forEach((d,di)=>{const iso=localISO(d); const arr=citas.filter(c=>c.fecha===iso&&String(c.hora||"").slice(0,2)===h.slice(0,2)); out+=`<div class="cell" onclick="newCita('${iso}','${h}')">`; arr.forEach((c,idx)=>{const p=paciente(c.paciente_id); out+=`<div class="event" onclick="event.stopPropagation();editCita(${Number(c.id)})"><b>${escapeFactura(c.hora)} · ${escapeFactura(p.nombre||'Paciente')}</b><span>${escapeFactura(c.motivo||'Tratamiento')} · ${estadoSesion(c)}</span></div>`}); out+='</div>'})});
  weeklyCalendar.innerHTML=out;
 }
 function renderToday(){const today=selectedDate; const arr=citas.filter(c=>c.fecha===today).sort((a,b)=>String(a.hora).localeCompare(String(b.hora))); todayList.innerHTML=arr.map(c=>citaItem(c)).join("")||"<p>No hay citas.</p>"}
-function citaItem(c){const p=paciente(c.paciente_id);return `<div class="item"><b>${c.hora} · ${p.nombre||"Paciente"}</b><p>${c.fecha} · ${c.motivo||""} · ${eur(c.precio)} · ${c.estado||""}</p><div class="row"><button class="btn light" onclick="editCita(${c.id})">Editar</button>${esAdmin()?`<button class="btn ghost" onclick="deleteCita(${c.id})">Borrar</button>`:""}</div></div>`}
+function estadoSesion(c){
+ if(c.estado!=="Realizada")return escapeFactura(c.estado||"Sin confirmar");
+ if(esRecepcion())return "Realizada";
+ return c.estado_pago==="pagado"?"Realizada · Pagada":c.estado_pago==="pendiente"?"Realizada · Pendiente de pago":"Realizada · Pago sin verificar";
+}
+function citaItem(c){
+ const p=paciente(c.paciente_id),id=Number(c.id);
+ const confirmar=["admin","fisio"].includes(rolActual())&&["Confirmada","Pendiente"].includes(c.estado);
+ return `<div class="item"><b>${escapeFactura(c.hora)} · ${escapeFactura(p.nombre||"Paciente")}</b><p>${escapeFactura(c.fecha)} · ${escapeFactura(c.motivo||"")} · ${eur(c.precio)} · ${estadoSesion(c)}</p><div class="row"><button class="btn light" onclick="editCita(${id})">Editar</button>${confirmar?`<button class="btn light" onclick="confirmarSesion(${id})">Confirmar sesión</button>`:""}${esAdmin()&&c.estado_pago!=="pagado"?`<button class="btn ghost" onclick="deleteCita(${id})">Borrar</button>`:""}</div></div>`
+}
+function confirmarSesion(id){
+ if(!["admin","fisio"].includes(rolActual())||guardandoCita)return;
+ const c=citas.find(x=>x.id==id);if(!c||!["Confirmada","Pendiente"].includes(c.estado))return;
+ editCita(id);citaEstado.value="Realizada";document.getElementById("amrPago").value="pendiente";actualizarCobrosAgenda();document.getElementById("amrCobros").scrollIntoView({block:"nearest",behavior:"smooth"});
+}
 function renderCitas(){allCitas.innerHTML=[...citas].sort((a,b)=>(b.fecha+b.hora).localeCompare(a.fecha+a.hora)).slice(0,80).map(citaItem).join("")||"<p>Sin citas.</p>"}
-let guardandoCita=false, citaEditId=null;
+let guardandoCita=false, citaEditId=null, citaOriginal=null;
 function initCobrosAgenda(){
  const estado=document.getElementById("citaEstado");if(!estado||document.getElementById("amrCobros"))return;
- const box=document.createElement("fieldset");box.id="amrCobros";box.hidden=true;
- box.innerHTML='<legend>Cobro de sesión</legend><label>Estado del pago<select id="amrPago"><option value="">Sin verificar</option><option value="pendiente">Pendiente de pago</option><option value="pagado">Pagada</option></select></label><label>Método<select id="amrMetodo"><option value="">Seleccionar</option><option value="efectivo">Efectivo</option><option value="tarjeta">Tarjeta</option><option value="bizum">Bizum</option><option value="transferencia">Transferencia</option></select></label><label>Fecha de cobro<input type="date" id="amrFechaPago"></label>';
+ const box=document.createElement("fieldset");box.id="amrCobros";box.hidden=true;box.style.cssText="min-width:0;border:1px solid #9aafa7;border-radius:12px;padding:12px;margin:6px 0";
+ box.innerHTML='<legend>Cobro de sesión</legend><label>Estado del pago<select id="amrPago"><option value="">Sin verificar</option><option value="pendiente">Pendiente de pago</option><option value="pagado">Pagada</option></select></label><label>Método<select id="amrMetodo"><option value="">Seleccionar</option><option value="efectivo">Efectivo</option><option value="tarjeta">Tarjeta</option><option value="bizum">Bizum</option><option value="transferencia">Transferencia</option><option value="mutua">Mutua</option></select></label><label>Fecha de cobro<input type="date" id="amrFechaPago"></label><p id="amrCobroAviso" role="status"></p>';
  estado.insertAdjacentElement("afterend",box);
  estado.addEventListener("change",()=>{if(estado.value==="Realizada"&&!document.getElementById("amrPago").value)document.getElementById("amrPago").value="pendiente";actualizarCobrosAgenda();});
- document.getElementById("amrPago").addEventListener("change",actualizarCobrosAgenda);
+ document.getElementById("amrPago").addEventListener("change",()=>{const p=document.getElementById("amrPago"),f=document.getElementById("amrFechaPago");if(p.value==="pagado"&&!f.value)f.value=localISO(new Date());actualizarCobrosAgenda();});
 }
 function actualizarCobrosAgenda(){
  const box=document.getElementById("amrCobros");if(!box)return;
- box.hidden=!clinicaActiva||!["admin","fisio"].includes(rolActual())||citaEstado.value!=="Realizada";
- const paid=document.getElementById("amrPago").value==="pagado";
- for(const id of ["amrMetodo","amrFechaPago"])document.getElementById(id).disabled=!paid;
+ const mayRead=!!clinicaActiva&&["admin","fisio","supervisor"].includes(rolActual());
+ box.hidden=!mayRead||citaEstado.value!=="Realizada";
+ const paid=document.getElementById("amrPago").value==="pagado",locked=citaOriginal?.estado_pago==="pagado",readonly=esSupervisor()||locked;
+ document.getElementById("amrPago").disabled=readonly;
+ for(const id of ["amrMetodo","amrFechaPago"])document.getElementById(id).disabled=!paid||readonly;
+ for(const id of ["citaPaciente","citaFecha","citaHora","citaPrecio","citaEstado"])document.getElementById(id).disabled=readonly;
+ document.getElementById("amrCobroAviso").textContent=locked?"Cobro registrado. Los datos económicos y de asistencia quedan protegidos.":"";
+
 }
 function cargarCobroAgenda(c){
  initCobrosAgenda();const p=document.getElementById("amrPago");if(!p)return;
@@ -223,7 +243,7 @@ function cargarCobroAgenda(c){
 
 function newCita(fecha=localISO(new Date()), hora="09:00"){
  if(guardandoCita)return;
- citaEditId=null;
+ citaEditId=null;citaOriginal=null;
  citaId.value="";
  const titulo=document.getElementById?.("citaFormTitulo");
  if(titulo)titulo.textContent="Nueva cita";
@@ -234,7 +254,7 @@ function newCita(fecha=localISO(new Date()), hora="09:00"){
 function editCita(id){
  if(guardandoCita)return;
  const c=citas.find(x=>x.id==id);if(!c)return;
- citaEditId=c.id;
+ citaEditId=c.id;citaOriginal={...c};
  const titulo=document.getElementById?.("citaFormTitulo");
  if(titulo)titulo.textContent="Editando cita: "+c.fecha+" "+c.hora;
  showSection("agenda");citaId.value=c.id;citaPaciente.value=c.paciente_id;
@@ -244,17 +264,21 @@ function editCita(id){
 async function saveCita(){
  if(guardandoCita)return;
  if(!["admin","fisio","recepcion"].includes(rolActual()))return alert("Tu perfil no permite guardar citas.");
- const id=citaEditId;
+ const id=citaEditId, original=citaOriginal, epoch=accessEpoch;
  const data={paciente_id:Number(citaPaciente.value),fecha:citaFecha.value,hora:citaHora.value,motivo:citaMotivo.value,precio:Number(citaPrecio.value||0),estado:citaEstado.value};
+ initCobrosAgenda();
  if(!esRecepcion()&&document.getElementById("amrPago")){
- const pago=data.estado==="Realizada"?document.getElementById("amrPago").value||null:null;
+ const pago=data.estado==="Realizada"?document.getElementById("amrPago").value||(original?.estado==="Realizada"?null:"pendiente"):null;
  const metodo=pago==="pagado"?document.getElementById("amrMetodo").value:null;
  const fecha=pago==="pagado"?document.getElementById("amrFechaPago").value:null;
  if(pago==="pagado"&&(!metodo||!fecha))return alert("Indica método y fecha de cobro.");
+ if(pago==="pagado"&&fecha<data.fecha)return alert("La fecha de cobro no puede ser anterior a la sesión.");
  Object.assign(data,{estado_pago:pago,metodo_pago:metodo,fecha_pago:fecha});
  }
  if(!data.paciente_id)return alert("Selecciona paciente");
  if(!data.fecha||!data.hora)return alert("Indica fecha y hora");
+ if(!Number.isFinite(data.precio)||data.precio<0)return alert("Indica un precio válido.");
+ if(data.estado_pago==="pagado"&&original?.estado_pago!=="pagado"&&!confirm("¿Registrar esta sesión como pagada? El cobro quedará protegido."))return;
  guardandoCita=true;
  let saved;
  try{
@@ -263,7 +287,8 @@ async function saveCita(){
      const {motivo,...allowed}=data;
      r=await sb.rpc("amr_recepcion_citas",{p_clinica_id:clinicaId(),p_accion:id?"modificar":"crear",p_datos:{...allowed,...(id?{id:Number(id)}:{})}});
    }else{
-     const query=id?sb.from("citas").update(data).eq("id",Number(id)).eq("clinica_id",clinicaId()):sb.from("citas").insert(withClinica(data));
+     let query=id?sb.from("citas").update(data).eq("id",Number(id)).eq("clinica_id",clinicaId()):sb.from("citas").insert(withClinica(data));
+     if(id&&original){for(const key of ["estado","estado_pago","metodo_pago","fecha_pago"]){query=original[key]==null?query.is(key,null):query.eq(key,original[key]);}}
      r=await query.select("id").single();
    }
    if(r.error){
@@ -277,7 +302,7 @@ async function saveCita(){
  }finally{
    guardandoCita=false;
  }
- if(!saved)return;
+ if(!saved||epoch!==accessEpoch)return;
  // Once persisted, the next save must create a new appointment, even if reload fails.
  newCita(data.fecha,data.hora);
  try{
@@ -291,24 +316,29 @@ async function saveCita(){
    alert("Cita guardada, pero no se pudo recargar la agenda. Recarga la página antes de volver a guardarla: "+e.message);
  }
 }
-async function deleteCita(id){if(!esAdmin())return alert("Solo el administrador puede borrar citas.");if(confirm("¿Borrar cita?")){await sb.from("citas").delete().eq("id",id); await registrarLog("borrar","citas",id,"Cita borrada"); await loadCloud()}}
+async function deleteCita(id){
+ if(!esAdmin())return alert("Solo el administrador puede borrar citas.");
+ const c=citas.find(x=>x.id==id);if(!c||c.estado_pago==="pagado")return alert("No se puede borrar una sesión pagada.");
+ if(!confirm("¿Borrar cita?"))return;
+ try{const r=await sb.from("citas").delete().eq("id",Number(id)).eq("clinica_id",clinicaId()).select("id").single();if(r.error)throw r.error;await registrarLog("borrar","citas",id,"Cita borrada");await loadCloud()}catch(e){alert("No se pudo borrar: "+e.message)}
+}
 
 function renderPacientes(){const q=(buscarPaciente?.value||"").toLowerCase(); pacientesList.innerHTML=pacientes.filter(p=>p.nombre.toLowerCase().includes(q)).map(p=>`<div class="item"><b>${p.nombre}</b><p>${p.telefono||""} · ${p.nif||""}</p><div class="row"><button class="btn light" onclick="editPaciente(${p.id})">Editar</button></div></div>`).join("")||"<p>Sin pacientes.</p>"}
 // Sessions derived from the existing appointment history; payment status is not inferred.
 function renderSesionesPaciente(id){
  const box=document.getElementById("amrSesionesPaciente");if(!box)return;
- box.replaceChildren();if(!id||!clinicaActiva||!pacientes.some(p=>String(p.id)===String(id))){box.hidden=true;return;}box.hidden=false;
+ box.replaceChildren();const allowed=!!clinicaActiva&&["admin","fisio","supervisor"].includes(rolActual());const panel=document.getElementById("amrSesionesPanel");if(panel)panel.hidden=!allowed;if(!allowed||!id||!pacientes.some(p=>String(p.id)===String(id))){box.hidden=true;return;}box.hidden=false;
  const rows=citas.filter(c=>String(c.paciente_id)===String(id)).sort((a,b)=>(b.fecha+b.hora).localeCompare(a.fecha+a.hora));
  const totals=document.createElement("p");const sum=items=>items.reduce((n,c)=>n+Number(c.precio||0),0).toFixed(2);const done=rows.filter(c=>c.estado==="Realizada");totals.textContent="Realizadas: "+done.length+" · Total: "+sum(done)+" € · Pagado: "+sum(done.filter(c=>c.estado_pago==="pagado"))+" € · Pendiente: "+sum(done.filter(c=>c.estado_pago==="pendiente"))+" €";box.append(totals);
- const groups=[["Realizadas y pagadas",c=>c.estado==="Realizada"&&c.estado_pago==="pagado"],["Realizadas pendientes de pago",c=>c.estado==="Realizada"&&c.estado_pago==="pendiente"],["No realizadas",c=>["Confirmada","Pendiente"].includes(c.estado)],["Realizadas · pago sin verificar",c=>c.estado==="Realizada"&&!["pagado","pendiente"].includes(c.estado_pago)],["Canceladas",c=>c.estado==="Cancelada"]];
- for(const [label,filter] of groups){const list=rows.filter(filter);const title=document.createElement("h4");title.textContent=label+" ("+list.length+")";box.append(title);for(const c of list){const row=document.createElement("div");row.className="item";const desc=document.createElement("span");desc.textContent=c.fecha+" · "+c.hora+" · "+Number(c.precio||0).toFixed(2)+" €";const button=document.createElement("button");button.type="button";button.className="btn light";button.textContent="Abrir en agenda";button.onclick=()=>editCita(c.id);row.append(desc,button);box.append(row);}}
+ const groups=[["Realizadas y pagadas",c=>c.estado==="Realizada"&&c.estado_pago==="pagado"],["Realizadas pendientes de pago",c=>c.estado==="Realizada"&&c.estado_pago==="pendiente"],["No realizadas",c=>!["Realizada","Cancelada"].includes(c.estado)],["Realizadas · pago sin verificar",c=>c.estado==="Realizada"&&!["pagado","pendiente"].includes(c.estado_pago)],["Canceladas",c=>c.estado==="Cancelada"]];
+ for(const [label,filter] of groups){const list=rows.filter(filter);const title=document.createElement("h4");title.textContent=label+" ("+list.length+")";box.append(title);for(const c of list){const row=document.createElement("div");row.className="item";const desc=document.createElement("span");desc.textContent=c.fecha+" · "+c.hora+" · "+Number(c.precio||0).toFixed(2)+" €"+(c.estado_pago==="pagado"?" · Cobrado el "+c.fecha_pago+" ("+c.metodo_pago+")":"");const button=document.createElement("button");button.type="button";button.className="btn light";button.textContent="Abrir en agenda";button.onclick=()=>editCita(c.id);row.append(desc,button);box.append(row);}}
 }
-document.addEventListener("DOMContentLoaded",()=>{const field=document.getElementById("pacienteId");if(!field)return;const parent=field.closest(".card")||field.parentElement;const panel=document.createElement("details");panel.id="amrSesionesPanel";const summary=document.createElement("summary");summary.textContent="Sesiones";const body=document.createElement("div");body.id="amrSesionesPaciente";body.hidden=true;panel.append(summary,body);parent.append(panel);panel.addEventListener("toggle",()=>{if(panel.open)renderSesionesPaciente(field.value);});});
+document.addEventListener("DOMContentLoaded",()=>{const field=document.getElementById("pacienteId");if(!field)return;const parent=field.closest(".card")||field.parentElement;const panel=document.createElement("details");panel.id="amrSesionesPanel";panel.hidden=true;const summary=document.createElement("summary");summary.textContent="Sesiones";const body=document.createElement("div");body.id="amrSesionesPaciente";body.hidden=true;panel.append(summary,body);parent.append(panel);panel.addEventListener("toggle",()=>{if(panel.open)renderSesionesPaciente(field.value);});});
 
 function newPaciente(){
   const titulo=document.getElementById?.("pacienteFormTitulo");
   if(titulo)titulo.textContent="Nuevo paciente";
-  pacienteId.value="";renderSesionesPaciente(null);
+  pacienteId.value="";renderSesionesPaciente(null);const panel=document.getElementById("amrSesionesPanel");if(panel)panel.open=false;
   pacNombre.value="";
   pacTelefono.value="";
   pacNif.value="";
@@ -321,7 +351,7 @@ function editPaciente(id){
   const titulo=document.getElementById?.("pacienteFormTitulo");
   if(titulo)titulo.textContent="Editando paciente: "+p.nombre;
   selectedPacienteId=id;
-  pacienteId.value=p.id;renderSesionesPaciente(p.id);
+  pacienteId.value=p.id;renderSesionesPaciente(p.id);const panel=document.getElementById("amrSesionesPanel");if(panel&&!panel.hidden)panel.open=true;
   pacNombre.value=p.nombre||"";
   pacTelefono.value=p.telefono||"";
   pacNif.value=p.nif||"";
