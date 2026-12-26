@@ -1585,7 +1585,7 @@ function renderMutuaPaciente(){
  if(mutuaSeleccionada!=="nuevo"&&!t){t=active||episodes[0]||null;mutuaSeleccionada=t?.id??"nuevo";}
  if(mutuaSeleccionada==="nuevo"&&active){t=active;mutuaSeleccionada=active.id;}
  const canCreate=editable&&p.tipo_paciente==="fraternidad"&&!active,canEdit=editable&&(!t||t.estado==="activo")&&p.tipo_paciente==="fraternidad";
- const rows=t?citas.filter(c=>c.tratamiento_mutua_id==t.id):[],done=rows.filter(c=>c.estado==="Realizada"),pending=rows.filter(c=>["Confirmada","Pendiente"].includes(c.estado)),remaining=t?Math.max(0,Number(t.sesiones_autorizadas)-rows.filter(c=>c.estado!=="Cancelada").length):0;
+ const rows=t?citas.filter(c=>c.tratamiento_mutua_id==t.id):[],done=rows.filter(c=>c.estado==="Realizada"),pending=rows.filter(c=>["Confirmada","Pendiente"].includes(c.estado)),remaining=t&&t.estado==="activo"?Math.max(0,Number(t.sesiones_autorizadas)-rows.filter(c=>c.estado!=="Cancelada").length):0;
  const invoice=t?facturas.find(f=>f.tratamiento_mutua_id==t.id):null;
  const options=episodes.map(x=>`<option value="${Number(x.id)}"${t?.id==x.id?" selected":""}>${escapeFactura(x.expediente)} — ${x.estado==="alta"?"Alta":"En tratamiento"}</option>`).join("");
  const total=done.length*19,irpf=Math.round(total*15)/100,net=total-irpf;
@@ -1597,8 +1597,8 @@ function renderMutuaPaciente(){
  <p>Realizadas: <b>${done.length}</b> · Programadas: <b>${pending.length}</b> · Por agendar: <b>${remaining}</b></p>
  <p>Importe realizado: <b>${dineroFactura(total)} €</b> · Neto previsto: <b>${dineroFactura(net)} €</b></p>
  ${rows.length?`<details><summary>Ver sesiones de este expediente (${rows.length})</summary><div class="list">${rows.slice().sort((a,b)=>a.fecha.localeCompare(b.fecha)||String(a.hora).localeCompare(String(b.hora))).map(c=>`<div class="item"><b>${escapeFactura(fechaFactura(c.fecha))} · ${escapeFactura(c.hora)}</b><p>${estadoSesion(c)}</p><button class="btn light" type="button" onclick="editCita(${Number(c.id)})">Abrir en agenda</button></div>`).join("")}</div></details>`:""}
- ${canEdit&&t.estado==="activo"?`<hr><h4>Programar sesiones</h4>${remaining>0?`<div class="form"><label>Primera fecha<input type="date" id="amrMutuaInicio" min="${localISO(new Date())}" value="${localISO(new Date())}"></label><label>Hora de cada cita<input type="time" id="amrMutuaHora" value="09:00"></label><label>Número de sesiones<input type="number" id="amrMutuaCantidad" min="1" max="${remaining}" value="${remaining}"></label><label>Festivos o cierres que se excluyen<input id="amrMutuaExcluir" placeholder="AAAA-MM-DD, AAAA-MM-DD"></label><p>Se saltan sábados, domingos, festivos oficiales del municipio, cierres en esa hora y fechas que indiques.</p><button type="button" class="btn light" onclick="previsualizarMutua()">Previsualizar fechas</button><div id="amrMutuaPreview" role="status"></div><button type="button" class="btn" id="amrMutuaAgendar" onclick="programarMutua()" disabled>Agendar sesiones</button></div>`:"<p>Todas las sesiones autorizadas están programadas o realizadas.</p>"}<hr><button type="button" class="btn" onclick="altaMutua()" ${done.length===0||pending.length>0?"disabled":""}>Dar alta al tratamiento</button>${pending.length?'<p>Confirma o cancela las sesiones pendientes antes del alta.</p>':""}`:""}
- ${t.estado==="alta"?`<hr><h4>Hoja de asistencia y firmas</h4><p>Fechas de las sesiones realizadas, con casillas para firma manuscrita.</p><button id="amrMutuaHojaFirmas" type="button" class="btn light" onclick="descargarHojaMutuaAMR()">Descargar hoja de firmas (PDF)</button><p id="amrMutuaHojaEstado" role="status" aria-live="polite"></p><hr><h4>Factura del tratamiento</h4>${invoice?`<p>Factura ${escapeFactura(invoice.numero)} · ${invoice.estado_cobro==="pagada"?"Pagada":"Pendiente de cobro"} · ${dineroFactura(invoice.total_liquido)} €</p><button class="btn light" type="button" onclick="abrirFacturaMutua(${Number(invoice.id)})">Ver factura</button>`:esAdmin()?`<p>${done.length} × 19,00 € = ${dineroFactura(total)} €<br>Retención 15 %: −${dineroFactura(irpf)} €<br><b>Total a cobrar: ${dineroFactura(net)} €</b></p><label>Número de factura<input id="amrMutuaNumero" maxlength="100" placeholder="Número correlativo"></label><button class="btn" type="button" onclick="crearFacturaMutua()">Emitir factura</button>`:"<p>Administración puede emitir la factura.</p>"}`:""}`:""}
+ ${canEdit&&t.estado==="activo"?`<hr><h4>Programar sesiones</h4>${remaining>0?`<div class="form"><label>Primera fecha<input type="date" id="amrMutuaInicio" min="${localISO(new Date())}" value="${localISO(new Date())}"></label><label>Hora de cada cita<input type="time" id="amrMutuaHora" value="09:00"></label><label>Número de sesiones<input type="number" id="amrMutuaCantidad" min="1" max="${remaining}" value="${remaining}"></label><label>Festivos o cierres que se excluyen<input id="amrMutuaExcluir" placeholder="AAAA-MM-DD, AAAA-MM-DD"></label><p>Se saltan sábados, domingos, festivos oficiales del municipio, cierres en esa hora y fechas que indiques.</p><button type="button" class="btn light" onclick="previsualizarMutua()">Previsualizar fechas</button><div id="amrMutuaPreview" role="status"></div><button type="button" class="btn" id="amrMutuaAgendar" onclick="programarMutua()" disabled>Agendar sesiones</button></div>`:"<p>Todas las sesiones autorizadas están programadas o realizadas.</p>"}<hr><button type="button" class="btn" onclick="altaMutua()">Dar alta al tratamiento</button><p>Puedes dar el alta en cualquier momento. Se conservarán las sesiones realizadas y, tras confirmar, se cancelarán las citas pendientes del expediente.</p>`:""}
+ ${t.estado==="alta"?(done.length===0&&!invoice?`<hr><p>No hay sesiones realizadas en el listado. Si el expediente se cerró sin asistencia, no procede factura ni hoja de firmas.</p><button id="amrMutuaHojaFirmas" class="btn light" type="button" onclick="descargarHojaMutuaAMR()">Comprobar sesiones y hoja de firmas</button><p id="amrMutuaHojaEstado" role="status" aria-live="polite"></p>`:`<hr><h4>Hoja de asistencia y firmas</h4><p>Fechas de las sesiones realizadas, con casillas para firma manuscrita.</p><button id="amrMutuaHojaFirmas" type="button" class="btn light" onclick="descargarHojaMutuaAMR()">Descargar hoja de firmas (PDF)</button><p id="amrMutuaHojaEstado" role="status" aria-live="polite"></p><hr><h4>Factura del tratamiento</h4>${invoice?`<p>Factura ${escapeFactura(invoice.numero)} · ${invoice.estado_cobro==="pagada"?"Pagada":"Pendiente de cobro"} · ${dineroFactura(invoice.total_liquido)} €</p><button class="btn light" type="button" onclick="abrirFacturaMutua(${Number(invoice.id)})">Ver factura</button>`:esAdmin()?`<p>${done.length} × 19,00 € = ${dineroFactura(total)} €<br>Retención 15 %: −${dineroFactura(irpf)} €<br><b>Total a cobrar: ${dineroFactura(net)} €</b></p><label>Número de factura<input id="amrMutuaNumero" maxlength="100" placeholder="Número correlativo"></label><button class="btn" type="button" onclick="crearFacturaMutua()">Emitir factura</button>`:"<p>Administración puede emitir la factura.</p>"}`):""}`:""}
  `;
  if(t)montarVolanteMutuaAMR(panel,t);else limpiarVolanteMutuaAMR();
  if(hojaMutuaAMR&&!contextoMutuaVigenteAMR(hojaMutuaAMR))hojaMutuaAMR=null;
@@ -1654,12 +1654,47 @@ async function programarMutua(){
  try{const r=await sb.rpc("amr_programar_mutua_festivos",{p_clinica_id:clinicaId(),p_tratamiento_id:plan.tid,p_inicio:plan.inicio,p_hora:plan.hora,p_cantidad:plan.n,p_excluir:plan.excluir,p_fechas_previstas:plan.fechas});if(r.error)throw r.error;if(!Array.isArray(r.data)||r.data.length!==plan.n)throw Error("No se confirmó la serie");if(epoch!==accessEpoch)return;await loadCloud();alert(plan.n+" sesiones guardadas en la agenda.");}catch(e){if(epoch===accessEpoch)alert("No se pudo confirmar la serie: "+e.message+". Actualiza antes de reintentar.");}finally{guardandoMutua=false}
 }
 
+// Read the actual server state before asking for confirmation. The RPC validates
+// the exact same IDs again and closes/cancels in a single transaction.
 async function altaMutua(){
- if(guardandoMutua||!mutuaPuedeEditar())return;if(volantePendienteMutuaAMR())return alert("Adjunta primero el volante pendiente o quita el archivo seleccionado.");const t=mutuaSeleccion();if(!t||t.estado!=="activo")return;
- const done=citas.filter(c=>c.tratamiento_mutua_id==t.id&&c.estado==="Realizada").length;if(!done)return alert("No hay sesiones realizadas.");
- if(!confirm("¿Dar alta al expediente "+t.expediente+" con "+done+" sesiones realizadas? Quedará cerrado para emitir una sola factura."))return;
- const epoch=accessEpoch;guardandoMutua=true;
- try{const r=await sb.from("tratamientos_mutua").update({estado:"alta"}).eq("id",t.id).eq("clinica_id",clinicaId()).eq("estado","activo").select("id").single();if(r.error||!r.data?.id)throw r.error||Error("Alta no confirmada");if(epoch!==accessEpoch)return;await loadCloud();alert("Alta registrada. Ya puedes descargar la hoja de firmas y emitir la factura.");}catch(e){if(epoch===accessEpoch)alert("No se pudo confirmar el alta: "+e.message)}finally{guardandoMutua=false}
+ if(guardandoMutua||!mutuaPuedeEditar())return;
+ if(volantePendienteMutuaAMR())return alert("Adjunta primero el volante pendiente o quita el archivo seleccionado.");
+ const t=mutuaSeleccion();if(!t||t.estado!=="activo")return;
+ const epoch=accessEpoch,cid=clinicaId(),pid=t.paciente_id,tid=t.id;
+ const vigente=()=>epoch===accessEpoch&&mutuaPuedeEditar()&&clinicaId()===cid&&String(mutuaSeleccion()?.id)===String(tid)&&String(mutuaSeleccion()?.paciente_id)===String(pid);
+ guardandoMutua=true;let altaConfirmada=false,mensaje="";
+ try{
+  const q=await sb.from("citas").select("id,clinica_id,paciente_id,tratamiento_mutua_id,estado,fecha,estado_pago").eq("clinica_id",cid).eq("paciente_id",pid).eq("tratamiento_mutua_id",tid).neq("estado","Cancelada").order("id",{ascending:true}).limit(101);
+  if(!vigente())return;
+  if(q.error)throw q.error;
+  const rows=q.data;if(!Array.isArray(rows)||rows.length>100)throw Error("No se pudo verificar el listado completo de sesiones.");
+  const hechas=[],pendientes=[],ids=new Set();let anteriores=0;
+  const hoy=new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Madrid",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+  for(const c of rows){
+   const id=Number(c.id);if(!Number.isSafeInteger(id)||id<1||ids.has(id)||String(c.clinica_id)!==String(cid)||String(c.paciente_id)!==String(pid)||String(c.tratamiento_mutua_id)!==String(tid))throw Error("Hay sesiones de otro expediente o duplicadas.");
+   ids.add(id);
+   if(c.estado==="Realizada"){if(!fechaHojaMutuaValidaAMR(c.fecha)||c.fecha>hoy)throw Error("Revisa las fechas de las sesiones realizadas.");hechas.push(id)}
+   else if(["Confirmada","Pendiente"].includes(c.estado)){if(c.estado_pago==="pagado")throw Error("Revisa los cobros de las citas pendientes.");pendientes.push(id);if(c.fecha<=hoy)anteriores++}
+   else throw Error("Hay un estado de sesión no reconocido.");
+  }
+  hechas.sort((a,b)=>a-b);pendientes.sort((a,b)=>a-b);
+  if(volantePendienteMutuaAMR())return alert("Adjunta primero el volante pendiente o quita el archivo seleccionado.");
+  const msg="¿Dar el alta al expediente "+t.expediente+"?\n\nSesiones realizadas que se conservan: "+hechas.length+".\nCitas pendientes que se cancelarán y liberarán en agenda: "+pendientes.length+
+   (anteriores?" (incluye "+anteriores+" citas de hoy o anteriores sin confirmar; revisa si se realizaron).":".")+
+   "\n"+(hechas.length?"Solo se facturarán las sesiones realizadas.":"Se cerrará sin factura ni firmas de sesiones.")+"\nEl expediente quedará cerrado; no se borrará ninguna cita.";
+  if(!confirm(msg)||!vigente())return;
+  const r=await sb.rpc("amr_alta_mutua_anticipada",{p_clinica_id:cid,p_tratamiento_id:tid,p_paciente_id:pid,p_realizadas:hechas,p_cancelar:pendientes});
+  if(r.error)throw r.error;
+  const d=r.data;
+  if(!d||String(d.id)!==String(tid)||String(d.clinica_id)!==String(cid)||String(d.paciente_id)!==String(pid)||d.estado!=="alta"||!fechaHojaMutuaValidaAMR(d.fecha_alta)||Number(d.realizadas)!==hechas.length||Number(d.canceladas)!==pendientes.length)throw Error("El servidor no confirmó el resultado de forma completa.");
+  altaConfirmada=true;mensaje="Alta registrada. "+hechas.length+" sesiones realizadas conservadas y "+pendientes.length+" citas canceladas."+(hechas.length?" Ya puedes descargar la hoja de firmas y emitir la factura.":" No hay sesiones que facturar.");
+  if(epoch!==accessEpoch||clinicaActiva?.id!==cid)return;
+  // Actualiza el expediente local inmediatamente, incluso si falla la recarga.
+  tratamientosMutua=tratamientosMutua.map(x=>String(x.id)===String(tid)&&String(x.clinica_id)===String(cid)&&String(x.paciente_id)===String(pid)?{...x,estado:"alta",fecha_alta:d.fecha_alta}:x);
+  const cancellable=new Set(pendientes.map(String));citas=citas.map(x=>String(x.tratamiento_mutua_id)===String(tid)&&String(x.clinica_id)===String(cid)&&String(x.paciente_id)===String(pid)&&cancellable.has(String(x.id))?{...x,estado:"Cancelada"}:x);
+  await loadCloud();if(epoch===accessEpoch)alert(mensaje);
+ }catch(e){if(epoch===accessEpoch)alert(altaConfirmada?mensaje+" Actualiza la ficha para consultar el resultado.":"No se pudo confirmar el alta: "+(e.message||e)+". Actualiza y revisa antes de reintentar.")}
+ finally{guardandoMutua=false}
 }
 
 async function crearFacturaMutua(){
@@ -2078,7 +2113,7 @@ async function abrirPendienteAMR(f,boton,cobrar=false){
 
 /* ===== Centro Fraternidad-Muprespa: seguimiento de expedientes, asistencia y facturación ===== */
 let revCentroMutuaAMR=0,datosCentroMutuaAMR=null,cargandoCentroMutuaAMR=false,abriendoCentroMutuaAMR=false,limiteCentroMutuaAMR=30;
-const estadosCentroMutuaAMR={activo:"En tratamiento",revisarAlta:"Revisar alta",facturar:"Alta · pendiente de facturar",cobro:"Factura pendiente de cobro",pagada:"Facturada y cobrada",revisar:"Revisar datos"};
+const estadosCentroMutuaAMR={activo:"En tratamiento",revisarAlta:"Revisar alta",facturar:"Alta · pendiente de facturar",cobro:"Factura pendiente de cobro",pagada:"Facturada y cobrada",sinSesiones:"Alta sin sesiones · sin factura",revisar:"Revisar datos"};
 function puedeCentroMutuaAMR(){return puedeResumenMensual()&&puedeVerSeccion("fraternidadSec")}
 function limpiarCentroMutuaAMR(eliminar=false){
  revCentroMutuaAMR++;datosCentroMutuaAMR=null;cargandoCentroMutuaAMR=false;abriendoCentroMutuaAMR=false;limiteCentroMutuaAMR=30;
@@ -2094,7 +2129,7 @@ function prepararCentroMutuaAMR(tratamientos,sesiones,fs,ps,hoy=localISO(new Dat
  let sesionesHuerfanas=0,facturasHuerfanas=0;
  for(const c of sesiones){if(c.tratamiento_mutua_id==null)continue;const key=String(c.tratamiento_mutua_id);if(!ids.has(key)){sesionesHuerfanas++;continue}if(!porTratamiento.has(key))porTratamiento.set(key,[]);porTratamiento.get(key).push(c)}
  for(const f of fs){if(f.tratamiento_mutua_id==null)continue;const key=String(f.tratamiento_mutua_id);if(!ids.has(key)){facturasHuerfanas++;continue}if(!facturasPorTratamiento.has(key))facturasPorTratamiento.set(key,[]);facturasPorTratamiento.get(key).push(f)}
- const filas=[],totales={activos:0,revisarAlta:0,facturar:0,cobro:0,pagada:0,revisar:0,porFacturarNeto:0,porCobrarNeto:0,asistenciasPendientes:0};
+ const filas=[],totales={activos:0,revisarAlta:0,facturar:0,cobro:0,pagada:0,sinSesiones:0,revisar:0,porFacturarNeto:0,porCobrarNeto:0,asistenciasPendientes:0};
  for(const t of tratamientos){
   const key=String(t.id),p=pacientesPorId.get(String(t.paciente_id)),cs=porTratamiento.get(key)||[],fact=facturasPorTratamiento.get(key)||[],f=fact.length===1?fact[0]:null,n=Number(t.sesiones_autorizadas);
   const autorizadas=Number.isInteger(n)&&n>=1&&n<=100?n:null;
@@ -2114,9 +2149,10 @@ function prepararCentroMutuaAMR(tratamientos,sesiones,fs,ps,hoy=localISO(new Dat
   let fase="revisar";
   if(t.estado==="activo"){totales.activos++;if(fact.length)alertas.push("Expediente activo con factura");if(!alertas.length)fase=realizadas===autorizadas&&programadas===0?"revisarAlta":"activo"}
   else if(t.estado==="alta"){
-   if(programadas>0||realizadas===0)alertas.push("Alta con sesiones sin resolver o sin realizar");
+   if(programadas>0)alertas.push("Alta con sesiones sin resolver");
+   if(realizadas===0&&f)alertas.push("Factura sin sesiones realizadas");
    if(f&&!"pendiente,pagada".split(",").includes(f.estado_cobro))alertas.push("Estado de cobro no verificado");
-   if(!alertas.length){fase=!f?"facturar":f.estado_cobro==="pendiente"?"cobro":"pagada";if(fase==="facturar")netoPrevisto=realizadas*1615}
+   if(!alertas.length){fase=realizadas===0?"sinSesiones":!f?"facturar":f.estado_cobro==="pendiente"?"cobro":"pagada";if(fase==="facturar")netoPrevisto=realizadas*1615}
   }else alertas.push("Estado de expediente no reconocido");
   if(fase!=="activo")totales[fase]++;
   if(fase==="facturar")totales.porFacturarNeto+=netoPrevisto;
@@ -2124,7 +2160,7 @@ function prepararCentroMutuaAMR(tratamientos,sesiones,fs,ps,hoy=localISO(new Dat
   if(t.estado==="activo")totales.asistenciasPendientes+=atrasadas;
   filas.push({id:t.id,pacienteId:t.paciente_id,nombre:p?.nombre||"Paciente no disponible",expediente:String(t.expediente||"Sin número"),estado:t.estado,fase,autorizadas,realizadas,programadas,canceladas,atrasadas,restantes:autorizadas===null?null:Math.max(0,autorizadas-realizadas),porAgendar:autorizadas===null?null:Math.max(0,autorizadas-realizadas-programadas),proxima:proximas[0]?.fecha||null,hora:proximas[0]?.hora||null,alta:t.fecha_alta||null,factura:f?{id:f.id,numero:f.numero,fecha:f.fecha,estado:f.estado_cobro,fechaCobro:f.fecha_cobro}:null,netoPrevisto,netoFactura,alertas,abrible:!!p});
  }
- const prioridad={revisar:0,revisarAlta:1,facturar:2,cobro:3,activo:4,pagada:5};
+ const prioridad={revisar:0,revisarAlta:1,facturar:2,cobro:3,activo:4,pagada:5,sinSesiones:6};
  filas.sort((x,y)=>prioridad[x.fase]-prioridad[y.fase]||x.nombre.localeCompare(y.nombre,"es")||x.expediente.localeCompare(y.expediente,"es"));
  return {filas,totales,sesionesHuerfanas,facturasHuerfanas};
 }
@@ -2133,7 +2169,7 @@ function initCentroMutuaAMR(){
  if(!puedeCentroMutuaAMR()){limpiarCentroMutuaAMR(true);return}
  if(!document.getElementById("fraternidadSec")){
   const sec=document.createElement("section");sec.id="fraternidadSec";sec.className="section";
-  sec.innerHTML='<header class="topbar"><div><h1>Fraternidad-Muprespa</h1><p>Expedientes, sesiones, altas y facturación.</p></div><button type="button" class="btn" id="amrCentroMutuaActualizar">Actualizar</button></header><div class="card amr-centro-mutua"><div class="amr-centro-filtros"><label>Buscar<input id="amrCentroMutuaBuscar" type="search" placeholder="Paciente o expediente" autocomplete="off"></label><label>Estado<select id="amrCentroMutuaFiltro"><option value="todos">Todos los expedientes</option><option value="activos">Todos los activos</option><option value="activo">En tratamiento</option><option value="revisarAlta">Revisar alta</option><option value="facturar">Pendientes de facturar</option><option value="cobro">Pendientes de cobro</option><option value="pagada">Cobrados</option><option value="revisar">Revisar datos</option></select></label></div><p id="amrCentroMutuaEstado" role="status" aria-live="polite">Pulsa Actualizar para consultar el estado de los expedientes.</p><div id="amrCentroMutuaVista"></div></div>';
+  sec.innerHTML='<header class="topbar"><div><h1>Fraternidad-Muprespa</h1><p>Expedientes, sesiones, altas y facturación.</p></div><button type="button" class="btn" id="amrCentroMutuaActualizar">Actualizar</button></header><div class="card amr-centro-mutua"><div class="amr-centro-filtros"><label>Buscar<input id="amrCentroMutuaBuscar" type="search" placeholder="Paciente o expediente" autocomplete="off"></label><label>Estado<select id="amrCentroMutuaFiltro"><option value="todos">Todos los expedientes</option><option value="activos">Todos los activos</option><option value="activo">En tratamiento</option><option value="revisarAlta">Revisar alta</option><option value="facturar">Pendientes de facturar</option><option value="cobro">Pendientes de cobro</option><option value="pagada">Cobrados</option><option value="sinSesiones">Alta sin sesiones</option><option value="revisar">Revisar datos</option></select></label></div><p id="amrCentroMutuaEstado" role="status" aria-live="polite">Pulsa Actualizar para consultar el estado de los expedientes.</p><div id="amrCentroMutuaVista"></div></div>';
   dash.after(sec);document.getElementById("amrCentroMutuaActualizar").onclick=cargarCentroMutuaAMR;
   for(const id of ["amrCentroMutuaBuscar","amrCentroMutuaFiltro"]){const el=document.getElementById(id);el.addEventListener(id==="amrCentroMutuaBuscar"?"input":"change",()=>{limiteCentroMutuaAMR=30;renderCentroMutuaAMR()})}
  }
@@ -2173,7 +2209,7 @@ function renderCentroMutuaAMR(){
  const tipo=document.getElementById("amrCentroMutuaFiltro")?.value||"todos",q=textoBusquedaAgenda(document.getElementById("amrCentroMutuaBuscar")?.value||"");
  const seleccion=filas.filter(f=>(tipo==="todos"||(tipo==="activos"?f.estado==="activo":f.fase===tipo))&&(!q||q.split(" ").every(part=>textoBusquedaAgenda(f.nombre+" "+f.expediente+" "+(f.factura?.numero||"")).includes(part))));
  const kpis=[["Tratamientos activos",t.activos,"activos","Incluye los pendientes de revisar alta"],["Revisar alta",t.revisarAlta,"revisarAlta","Sesiones autorizadas realizadas"],["Altas por facturar",t.facturar,"facturar",eurosResumenAMR(t.porFacturarNeto)+" netos previstos"],["Facturas pendientes",t.cobro,"cobro",eurosResumenAMR(t.porCobrarNeto)+" netos"],["Cobrados",t.pagada,"pagada","Expedientes facturados y pagados"]];
- box.innerHTML='<div class="amr-centro-kpis" id="amrCentroMutuaKpis"></div><p class="amr-report-note">El aviso de alta solo indica que se han realizado todas las sesiones autorizadas y no quedan citas pendientes. El profesional decide el alta. El neto previsto usa 19 € por sesión y retención del 15 %; se valida al emitir la factura.</p>'+
+ box.innerHTML='<div class="amr-centro-kpis" id="amrCentroMutuaKpis"></div><p class="amr-report-note">El aviso de alta indica que se han realizado todas las sesiones autorizadas. El profesional puede dar el alta anticipada en cualquier momento. El neto previsto usa 19 € por sesión y retención del 15 %; se valida al emitir la factura.</p>'+
  (t.asistenciasPendientes?'<p class="amr-centro-aviso">'+t.asistenciasPendientes+' citas anteriores a hoy pendientes de confirmar asistencia.</p>':"")+
  (t.revisar?'<p class="amr-report-warning">'+t.revisar+' expedientes con datos por revisar, excluidos de las cifras de facturación y cobro.</p>':"")+
  (sesionesHuerfanas||facturasHuerfanas?'<p class="amr-report-warning">Registros vinculados a expedientes no disponibles: '+sesionesHuerfanas+' sesiones y '+facturasHuerfanas+' facturas. Revisar antes de facturar.</p>':"")+
@@ -2189,7 +2225,7 @@ function renderCentroMutuaAMR(){
   const tag=document.createElement("span");tag.className="amr-centro-tag "+f.fase;tag.textContent=estadosCentroMutuaAMR[f.fase];info.append(nombre,expediente,tag);
   const stats=document.createElement("div");stats.className="amr-centro-sesiones";
   function dato(label,val){const d=document.createElement("div"),b=document.createElement("b"),small=document.createElement("small");b.textContent=val===null?"—":String(val);small.textContent=label;d.append(b,small);stats.append(d)}
-  dato("Realizadas / autorizadas",f.realizadas+" / "+(f.autorizadas??"—"));dato("Programadas",f.programadas);dato("Restantes",f.restantes);if(f.estado==="activo")dato("Por agendar",f.porAgendar);
+  dato("Realizadas / autorizadas",f.realizadas+" / "+(f.autorizadas??"—"));dato("Programadas",f.programadas);dato(f.estado==="alta"?"Autorizadas no realizadas":"Restantes",f.restantes);if(f.estado==="activo")dato("Por agendar",f.porAgendar);
   const detalle=document.createElement("div");detalle.className="amr-centro-detalle";
   if(f.estado==="activo"&&f.proxima){const p=document.createElement("p");p.textContent="Próxima cita: "+fechaFactura(f.proxima)+" "+String(f.hora||"").slice(0,5);detalle.append(p)}
   if(f.atrasadas&&f.estado==="activo"){const p=document.createElement("p");p.className="amr-centro-aviso";p.textContent=f.atrasadas+" citas anteriores a hoy sin confirmar asistencia.";detalle.append(p)}
