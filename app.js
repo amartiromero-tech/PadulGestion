@@ -2565,8 +2565,8 @@ function limpiarGastosAMR(eliminar=false){
  revGastosAMR++;datosGastosAMR=null;cargandoGastosAMR=false;limiteGastosAMR=40;
  if(eliminar){clinicaFormGastosAMR=null;editGastoAMR=null;draftGastoAMR=null;escribiendoGastoAMR=false;document.getElementById("gastosSec")?.remove();document.getElementById("amrGastosNav")?.remove();return}
  gastoElAMR("Vista")?.replaceChildren();
- const estado=gastoElAMR("Aviso"),btn=gastoElAMR("Actualizar"),pdf=gastoElAMR("PDF");
- if(estado)estado.textContent="Pulsa Actualizar para consultar el mes.";if(btn)btn.disabled=escribiendoGastoAMR;if(pdf)pdf.disabled=true;
+ const estado=gastoElAMR("Aviso"),btn=gastoElAMR("Actualizar"),pdf=gastoElAMR("PDF"),csv=gastoElAMR("CSV");
+ if(estado)estado.textContent="Pulsa Actualizar para consultar el mes.";if(btn)btn.disabled=escribiendoGastoAMR;if(pdf)pdf.disabled=true;if(csv)csv.disabled=true;
 }
 function formularioGastoNuevoAMR(){
  editGastoAMR=null;draftGastoAMR=null;
@@ -2584,7 +2584,7 @@ function actualizarPagoGastoAMR(){
 }
 function bloqueoFormularioGastoAMR(valor){
  for(const k of ["Fecha","Categoria","Concepto","Proveedor","Referencia","Importe","Estado","FechaPago","Metodo","Guardar","Nuevo","Mes","Actualizar"])if(gastoElAMR(k))gastoElAMR(k).disabled=valor;
- const pdf=gastoElAMR("PDF");if(pdf)pdf.disabled=valor||!datosGastosAMR;
+ for(const k of ["PDF","CSV"]){const b=gastoElAMR(k);if(b)b.disabled=valor||!datosGastosAMR;}
 }
 function initGastosAMR(){
  const dash=document.getElementById("dashboard");if(!dash)return;
@@ -2594,7 +2594,7 @@ function initGastosAMR(){
  if(!document.getElementById("gastosSec")){
   const sec=document.createElement("section");sec.id="gastosSec";sec.className="section";
   const opts=(lst,placeholder)=>'<option value="">'+placeholder+'</option>'+lst.map(([k,n])=>'<option value="'+k+'">'+escapeFactura(n)+'</option>').join("");
-  sec.innerHTML='<header class="topbar"><div><h1>Control de gastos</h1><p>Pagos, gastos pendientes y balance mensual registrado.</p></div></header><div class="card amr-centro-mutua" id="amrGastoForm"><h2 id="amrGastoTitulo">Registrar gasto</h2><div class="amr-centro-filtros"><label>Fecha del gasto<input type="date" id="amrGastoFecha"></label><label>Categoría<select id="amrGastoCategoria">'+opts(categoriasGastoAMR,"Seleccionar categoría")+'</select></label><label>Importe (€)<input type="text" inputmode="decimal" id="amrGastoImporte" placeholder="0,00" maxlength="11"></label></div><div class="amr-centro-filtros"><label>Concepto<input id="amrGastoConcepto" maxlength="200" placeholder="Ej. Alquiler diciembre" autocomplete="off"></label><label>Proveedor (opcional)<input id="amrGastoProveedor" maxlength="120" autocomplete="off"></label><label>N.º justificante (opcional)<input id="amrGastoReferencia" maxlength="100" autocomplete="off"></label></div><div class="amr-centro-filtros"><label>Estado<select id="amrGastoEstado"><option value="pendiente">Pendiente de pago</option><option value="pagado">Pagado</option></select></label></div><div class="amr-centro-filtros" id="amrGastoPagoCampos" hidden><label>Fecha de pago<input id="amrGastoFechaPago" type="date"></label><label>Forma de pago<select id="amrGastoMetodo">'+opts(metodosGastoAMR,"Seleccionar forma de pago")+'</select></label></div><div class="amr-pendientes-actions"><button type="button" class="btn" id="amrGastoGuardar">Guardar gasto</button><button type="button" class="btn light" id="amrGastoNuevo">Nuevo / limpiar</button></div><p id="amrGastoFormAviso" role="status" aria-live="polite"></p></div><div class="card amr-centro-mutua"><div class="amr-monthly-controls"><label>Mes<input id="amrGastoMes" type="month"></label><button type="button" class="btn light" id="amrGastoActualizar">Actualizar</button><button type="button" class="btn" id="amrGastoPDF" disabled>Descargar PDF</button></div><div class="amr-centro-filtros"><label>Buscar gasto<input id="amrGastoBuscar" type="search" placeholder="Concepto, proveedor o justificante" autocomplete="off"></label><label>Categoría<select id="amrGastoFiltroCategoria"><option value="todos">Todas</option>'+categoriasGastoAMR.map(([k,n])=>'<option value="'+k+'">'+escapeFactura(n)+'</option>').join("")+'</select></label><label>Estado<select id="amrGastoFiltro"><option value="todos">Todos</option><option value="pagado">Pagados</option><option value="pendiente">Pendientes</option><option value="anulado">Anulados</option></select></label></div><p id="amrGastoAviso" role="status" aria-live="polite"></p><div id="amrGastoVista"></div></div>';
+  sec.innerHTML='<header class="topbar"><div><h1>Control de gastos</h1><p>Pagos, gastos pendientes y balance mensual registrado.</p></div></header><div class="card amr-centro-mutua" id="amrGastoForm"><h2 id="amrGastoTitulo">Registrar gasto</h2><div class="amr-centro-filtros"><label>Fecha del gasto<input type="date" id="amrGastoFecha"></label><label>Categoría<select id="amrGastoCategoria">'+opts(categoriasGastoAMR,"Seleccionar categoría")+'</select></label><label>Importe (€)<input type="text" inputmode="decimal" id="amrGastoImporte" placeholder="0,00" maxlength="11"></label></div><div class="amr-centro-filtros"><label>Concepto<input id="amrGastoConcepto" maxlength="200" placeholder="Ej. Alquiler diciembre" autocomplete="off"></label><label>Proveedor (opcional)<input id="amrGastoProveedor" maxlength="120" autocomplete="off"></label><label>N.º justificante (opcional)<input id="amrGastoReferencia" maxlength="100" autocomplete="off"></label></div><div class="amr-centro-filtros"><label>Estado<select id="amrGastoEstado"><option value="pendiente">Pendiente de pago</option><option value="pagado">Pagado</option></select></label></div><div class="amr-centro-filtros" id="amrGastoPagoCampos" hidden><label>Fecha de pago<input id="amrGastoFechaPago" type="date"></label><label>Forma de pago<select id="amrGastoMetodo">'+opts(metodosGastoAMR,"Seleccionar forma de pago")+'</select></label></div><div class="amr-pendientes-actions"><button type="button" class="btn" id="amrGastoGuardar">Guardar gasto</button><button type="button" class="btn light" id="amrGastoNuevo">Nuevo / limpiar</button></div><p id="amrGastoFormAviso" role="status" aria-live="polite"></p></div><div class="card amr-centro-mutua"><div class="amr-monthly-controls"><label>Mes<input id="amrGastoMes" type="month"></label><button type="button" class="btn light" id="amrGastoActualizar">Actualizar</button><button type="button" class="btn" id="amrGastoPDF" disabled>Descargar PDF</button><button type="button" class="btn light" id="amrGastoCSV" disabled>Exportar CSV (Excel)</button></div><div class="amr-centro-filtros"><label>Buscar gasto<input id="amrGastoBuscar" type="search" placeholder="Concepto, proveedor o justificante" autocomplete="off"></label><label>Categoría<select id="amrGastoFiltroCategoria"><option value="todos">Todas</option>'+categoriasGastoAMR.map(([k,n])=>'<option value="'+k+'">'+escapeFactura(n)+'</option>').join("")+'</select></label><label>Estado<select id="amrGastoFiltro"><option value="todos">Todos</option><option value="pagado">Pagados</option><option value="pendiente">Pendientes</option><option value="anulado">Anulados</option></select></label></div><p id="amrGastoAviso" role="status" aria-live="polite"></p><div id="amrGastoVista"></div></div>';
   dash.after(sec);
   gastoElAMR("Mes").value=hoyCierreAMR().slice(0,7);gastoElAMR("Mes").max=hoyCierreAMR().slice(0,7);gastoElAMR("Filtro").value="todos";gastoElAMR("FiltroCategoria").value="todos";
   formularioGastoNuevoAMR();
@@ -2603,6 +2603,7 @@ function initGastosAMR(){
   gastoElAMR("Nuevo").onclick=()=>{if(!escribiendoGastoAMR&&(!hayBorradorGastoAMR()||confirm("¿Descartar los cambios de este formulario?"))){formularioGastoNuevoAMR();gastoElAMR("FormAviso").textContent=""}};
   gastoElAMR("Actualizar").onclick=cargarGastosAMR;
   gastoElAMR("PDF").onclick=descargarBalanceGastosAMR;
+  gastoElAMR("CSV").onclick=descargarBalanceCsvAMR;
   gastoElAMR("Mes").addEventListener("change",()=>{limpiarGastosAMR();cargarGastosAMR()});
   for(const k of ["Buscar","Filtro","FiltroCategoria"])gastoElAMR(k).addEventListener(k==="Buscar"?"input":"change",()=>{limiteGastosAMR=40;renderGastosAMR()});
  }
@@ -2617,8 +2618,8 @@ function abrirGastosAMR(){if(!puedeGastosAMR())return;showSection("gastosSec",do
 async function cargarGastosAMR(){
  if(!puedeGastosAMR()||cargandoGastosAMR||escribiendoGastoAMR)return;
  const epoch=accessEpoch,cid=clinicaId(),rev=++revGastosAMR,vigente=()=>vigenteGastosAMR(epoch,cid,rev);
- const estado=gastoElAMR("Aviso"),vista=gastoElAMR("Vista"),btn=gastoElAMR("Actualizar"),pdf=gastoElAMR("PDF");
- datosGastosAMR=null;cargandoGastosAMR=true;limiteGastosAMR=40;vista?.replaceChildren();if(btn)btn.disabled=true;if(pdf)pdf.disabled=true;if(estado)estado.textContent="Consultando los gastos y cobros del mes...";
+ const estado=gastoElAMR("Aviso"),vista=gastoElAMR("Vista"),btn=gastoElAMR("Actualizar"),pdf=gastoElAMR("PDF"),csv=gastoElAMR("CSV");
+ datosGastosAMR=null;cargandoGastosAMR=true;limiteGastosAMR=40;vista?.replaceChildren();if(btn)btn.disabled=true;if(pdf)pdf.disabled=true;if(csv)csv.disabled=true;if(estado)estado.textContent="Consultando los gastos y cobros del mes...";
  try{
   const mes=gastoElAMR("Mes")?.value||"",l=limitesMesAMR(mes);if(mes>hoyCierreAMR().slice(0,7))throw Error("Selecciona un mes no posterior al actual.");
   const [emitidos,pagados,resumen]=await Promise.all([
@@ -2627,7 +2628,7 @@ async function cargarGastosAMR(){
    consultarResumenAMR(mes,epoch,cid)
   ]);
   if(!vigente())return;datosGastosAMR=prepararBalanceGastosAMR(mes,emitidos,pagados,resumen);renderGastosAMR();
-  if(pdf)pdf.disabled=false;if(estado)estado.textContent="Actualizado: "+resumen.generado+".";
+  if(pdf)pdf.disabled=false;if(csv)csv.disabled=false;if(estado)estado.textContent="Actualizado: "+resumen.generado+".";
  }catch(e){if(vigente()&&estado)estado.textContent="No se pudo consultar el mes: "+(e.message||"error de conexión")}
  finally{if(vigente()){cargandoGastosAMR=false;if(btn)btn.disabled=false}}
 }
@@ -2724,4 +2725,59 @@ function descargarBalanceGastosAMR(){
   const link=document.createElement("a");link.href=url;link.download="AMR-balance-gastos-"+r.mes+".pdf";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
   gastoElAMR("Aviso").textContent="PDF generado. Revisa las descargas.";
  }catch(e){gastoElAMR("Aviso").textContent="No se pudo generar el PDF."}
+}
+
+/* Exportación agregada para gestoría (CSV UTF-8, separador ; y coma decimal).
+   Se usa el mismo balance consultado que el PDF, sin campos libres ni datos de pacientes. */
+function balanceCsvAMR(r){
+ const l=limitesMesAMR(r.mes),rows=[["MES","BLOQUE","FECHA","CONCEPTO","CANTIDAD","IMPORTE EUR"]];
+ const importe=n=>{
+  if(!Number.isSafeInteger(n))throw Error("Importe inválido en el balance.");
+  const a=Math.abs(n);
+  return (n<0?"-":"")+Math.floor(a/100)+","+String(a%100).padStart(2,"0");
+ };
+ const add=(bloque,fecha,concepto,n=null,centimos=null)=>{
+  if(n!==null&&(!Number.isSafeInteger(n)||n<0))throw Error("Cantidad inválida en el balance.");
+  rows.push([l.mes,bloque,fecha,concepto,n===null?"":String(n),centimos===null?"":importe(centimos)]);
+ };
+ const rr=r.resumen,t=r.total;
+ add("RESUMEN","","Cobros registrados por fecha de pago",null,rr.totalCobrado);
+ add("RESUMEN","","Gastos pagados por fecha de pago",null,t.pagado);
+ add("RESUMEN","","Balance de tesorería registrado",null,r.balance);
+ add("RESUMEN","","Gastos registrados por fecha del gasto",null,t.registrado);
+ add("RESUMEN","","Gastos del mes pendientes",null,t.pendiente);
+ for(const [k,n] of [["confirmadas","Confirmadas sin realizar"],["pendientesConfirmar","Pendientes de confirmación"],["realizadas","Realizadas"],["pagadas","Realizadas pagadas"],["pendientes","Realizadas pendientes de pago"],["sinVerificar","Realizadas sin estado de pago verificado"],["canceladas","Canceladas"],["otros","Otros estados"]])add("ACTIVIDAD POR FECHA DE CITA","",n,rr.grupos[k].n,rr.grupos[k].centimos);
+ for(const [k,n] of metodosResumenAMR)add("COBROS POR MÉTODO","",n,rr.metodos[k].n,rr.metodos[k].centimos);
+ const fm=rr.facturasMutua;
+ add("FRATERNIDAD","","Facturas cobradas: importe bruto",fm.n,fm.bruto);
+ add("FRATERNIDAD","","Retención IRPF de facturas cobradas",null,fm.irpf);
+ add("FRATERNIDAD","","Importe líquido (ya incluido en cobros)",null,fm.liquido);
+ add("SOFTPAY","","Comisión estimada (no restada del balance)",null,rr.tarjeta.comision);
+ for(const [k,n] of categoriasGastoAMR){
+  const g=r.grupos[k];
+  add("GASTOS REGISTRADOS POR CATEGORÍA","",n,g.n,g.registrado);
+  add("GASTOS PAGADOS POR CATEGORÍA","",n,null,g.pagado);
+  add("GASTOS PENDIENTES POR CATEGORÍA","",n,null,g.pendiente);
+ }
+ for(const [fecha,metodos] of rr.dias){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(fecha)||fecha<l.inicio||fecha>=l.fin)throw Error("Fecha inválida en el balance.");
+  for(const [k,n] of metodosResumenAMR)if(metodos[k]!==0)add("COBROS DIARIOS",fecha,n,null,metodos[k]);
+ }
+ add("REVISIÓN","","Gastos anulados",t.anulados);
+ add("REVISIÓN","","Gastos con incidencias",t.incidencias);
+ for(const [k,n] of [["sinPrecio","Sesiones sin precio"],["sinFechaPago","Sesiones sin fecha de pago"],["sinImporteCobro","Cobros sin importe"],["sinImporteMutua","Facturas mutua con importes incoherentes"]])add("REVISIÓN","",n,rr.incidencias[k]);
+ add("NOTAS","","Los bloques son desgloses del mismo resumen: no sumar todos entre sí.");
+ add("NOTAS","","El balance refleja tesorería registrada, no beneficio fiscal.");
+ add("NOTAS","","Los gastos y cobros pagados se asignan por fecha de pago; los gastos pendientes por fecha del gasto.");
+ add("NOTAS","","No incluye movimientos no registrados; revisar incidencias antes de utilizarlo.");
+ return "\uFEFF"+rows.map(row=>row.map((v,i)=>i>=4?v:'"'+String(v).replace(/"/g,'""')+'"').join(";")).join("\r\n")+"\r\n";
+}
+function descargarBalanceCsvAMR(){
+ if(!puedeGastosAMR()||!datosGastosAMR||cargandoGastosAMR||escribiendoGastoAMR||datosGastosAMR.mes!==gastoElAMR("Mes")?.value)return;
+ const aviso=gastoElAMR("Aviso");
+ try{
+  const r=datosGastosAMR,csv=balanceCsvAMR(r),url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));
+  const link=document.createElement("a");link.href=url;link.download="AMR-balance-"+r.mes+".csv";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
+  if(aviso)aviso.textContent="CSV del mes completo generado. Revisa las descargas.";
+ }catch(e){if(aviso)aviso.textContent="No se pudo generar el CSV. Comprueba los importes y actualiza el mes."}
 }
