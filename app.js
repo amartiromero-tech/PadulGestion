@@ -1,10 +1,12 @@
 let accessEpoch=0;
+let revisionResumenMensual=0,resumenMensualEnCurso=false;
 let filtrosCalendario={busqueda:'',tipo:'todos',estado:'todos'};
 let festivosOficiales=[],bloqueosAgenda=[],festivosCargados=false,bloqueosCargados=false,guardandoBloqueo=false;
 let tratamientosMutua=[],mutuaSeleccionada=null,mutuaPlan=null,guardandoMutua=false;
 const rolesPermitidos=["admin","fisio","recepcion","supervisor"];
 function limpiarAcceso(){
  accessEpoch++;
+ revisionResumenMensual++;resumenMensualEnCurso=false;document.getElementById('amrResumenMensual')?.remove();document.getElementById('amrResumenInicio')?.remove();
  filtrosCalendario={busqueda:'',tipo:'todos',estado:'todos'};document.getElementById('amrFiltrosInicio')?.remove();document.getElementById('amrFiltrosAgenda')?.remove();
  festivosOficiales=[];bloqueosAgenda=[];festivosCargados=false;bloqueosCargados=false;const cierrePanel=document.getElementById('amrCierresAgenda');if(cierrePanel){cierrePanel.open=false;cierrePanel.hidden=true;document.getElementById('amrBloqueosContenido')?.replaceChildren();}document.getElementById('amrAgendaCalendar')?.replaceChildren();document.getElementById('amrLeyendaInicio')?.replaceChildren();document.getElementById('amrLeyendaAgenda')?.replaceChildren();
  tratamientosMutua=[];mutuaSeleccionada=null;mutuaPlan=null;const mutua=document.getElementById('amrMutuaPanel');if(mutua){mutua.replaceChildren();mutua.hidden=true;}const tipo=document.getElementById('amrTipoPacienteBox');if(tipo)tipo.hidden=true;
@@ -180,7 +182,7 @@ function showSection(id, btn){
 }
 
 function render(){
- initCobrosAgenda();actualizarCobrosAgenda();initQuitarCita();actualizarQuitarCita();initAgendaBloqueos();renderBloqueosAgenda();initMutuaUI();renderMutuaPaciente();
+ initResumenMensual();initCobrosAgenda();actualizarCobrosAgenda();initQuitarCita();actualizarQuitarCita();initAgendaBloqueos();renderBloqueosAgenda();initMutuaUI();renderMutuaPaciente();
  renderSesionesPaciente(document.getElementById("pacienteId")?.value);
  fillSelects(); renderDashboard(); renderCalendar(); renderToday(); renderCitas(); renderPacientes(); renderLegalHistory(); loadHistoriaToForm(); renderFacturas();
 }
@@ -1494,4 +1496,177 @@ async function cobrarFacturaMutua(id){
  if(!confirm("¿Registrar el cobro de "+dineroFactura(f.total_liquido)+" € de la factura "+f.numero+"? Todas sus sesiones quedarán pagadas."))return;
  const epoch=accessEpoch;guardandoMutua=true;
  try{const r=await sb.from("facturas").update({estado_cobro:"pagada",fecha_cobro:fecha}).eq("id",f.id).eq("clinica_id",clinicaId()).eq("estado_cobro","pendiente").select("id").single();if(r.error||!r.data?.id)throw r.error||Error("Cobro no confirmado");if(epoch!==accessEpoch)return;await loadCloud();alert("Factura y sesiones marcadas como pagadas.");}catch(e){if(epoch===accessEpoch)alert("No se pudo confirmar el cobro: "+e.message+". Actualiza el listado antes de reintentar.");}finally{guardandoMutua=false}
+}
+
+
+/* ===== Informe mensual de actividad y cobros (lectura, sin datos identificativos de pacientes) ===== */
+const metodosResumenAMR=[["efectivo","Efectivo"],["bizum","Bizum"],["tarjeta","Tarjeta"],["transferencia","Transferencia"],["otros","Otros / sin método"],["mutua","Fraternidad (líquido)"]];
+function puedeResumenMensual(){return !!clinicaActiva&&["admin","supervisor"].includes(rolActual())}
+function mesActualAMR(){return localISO(new Date()).slice(0,7)}
+function limitesMesAMR(mes){
+ if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(mes))throw Error("Selecciona un mes válido.");
+ const [y,m]=mes.split("-").map(Number);
+ if(y<1900||y>9998)throw Error("Selecciona un año válido.");
+ const siguiente=m===12?(y+1)+"-01":y+"-"+String(m+1).padStart(2,"0");
+ return {mes,inicio:mes+"-01",fin:siguiente+"-01",titulo:new Date(y,m-1,1,12).toLocaleDateString("es-ES",{month:"long",year:"numeric"})};
+}
+function centimosResumenAMR(v){if(v===null||v===undefined||v==="")return null;const n=Number(v);return Number.isFinite(n)&&n>=0&&Number.isSafeInteger(Math.round(n*100))?Math.round(n*100):null}
+function eurosResumenAMR(n){return (n/100).toLocaleString("es-ES",{minimumFractionDigits:2,maximumFractionDigits:2})+" €"}
+function cifraResumenAMR(n){return (n/100).toLocaleString("es-ES",{minimumFractionDigits:2,maximumFractionDigits:2})}
+function nuevoGrupoAMR(){return {n:0,centimos:0}}
+function resumenContableAMR(mes,sesiones,cobros,mutua,clinica="AMR Clínicas de Fisioterapia",generado=new Date()){
+ const l=limitesMesAMR(mes),g={confirmadas:nuevoGrupoAMR(),pendientesConfirmar:nuevoGrupoAMR(),realizadas:nuevoGrupoAMR(),pagadas:nuevoGrupoAMR(),pendientes:nuevoGrupoAMR(),sinVerificar:nuevoGrupoAMR(),canceladas:nuevoGrupoAMR(),otros:nuevoGrupoAMR()};
+ const metodos=Object.fromEntries(metodosResumenAMR.map(([key])=>[key,nuevoGrupoAMR()]));
+ const dias={}, incidencias={sinPrecio:0,sinFechaPago:0,sinImporteCobro:0,sinImporteMutua:0},fm={n:0,bruto:0,irpf:0,liquido:0};
+ const enMes=d=>typeof d==="string"&&d>=l.inicio&&d<l.fin;
+ function sumar(grupo,valor=0){grupo.n++;grupo.centimos+=valor??0}
+ function dia(iso){return dias[iso]||(dias[iso]=Object.fromEntries(metodosResumenAMR.map(([key])=>[key,0])))}
+ for(const c of sesiones){
+  if(!enMes(c.fecha))continue;
+  if(c.estado==="Cancelada"){sumar(g.canceladas);continue}
+  if(c.estado==="Confirmada"){sumar(g.confirmadas);continue}
+  if(c.estado==="Pendiente"){sumar(g.pendientesConfirmar);continue}
+  if(c.estado!=="Realizada"){sumar(g.otros);continue}
+  const precio=centimosResumenAMR(c.precio);if(precio===null)incidencias.sinPrecio++;
+  sumar(g.realizadas,precio);
+  if(c.estado_pago==="pagado"){sumar(g.pagadas,precio);if(!c.fecha_pago)incidencias.sinFechaPago++}
+  else if(c.estado_pago==="pendiente")sumar(g.pendientes,precio);
+  else sumar(g.sinVerificar,precio);
+ }
+ // Cash uses payment date, not appointment date. Mutua sessions are excluded here: the invoice is paid as one amount.
+ for(const c of cobros){
+  if(!enMes(c.fecha_pago)||c.estado_pago!=="pagado"||c.estado!=="Realizada"||c.tratamiento_mutua_id!=null)continue;
+  const precio=centimosResumenAMR(c.precio);if(precio===null){incidencias.sinImporteCobro++;continue}
+  const metodo=String(c.metodo_pago||"").toLowerCase(),clave=["efectivo","bizum","tarjeta","transferencia"].includes(metodo)?metodo:"otros";
+  sumar(metodos[clave],precio);dia(c.fecha_pago)[clave]+=precio;
+ }
+ for(const f of mutua){
+  if(!enMes(f.fecha_cobro)||f.estado_cobro!=="pagada"||f.tratamiento_mutua_id==null)continue;
+  const bruto=centimosResumenAMR(f.total),irpf=centimosResumenAMR(f.retencion_irpf),liquido=centimosResumenAMR(f.total_liquido);
+  if(bruto===null||irpf===null||liquido===null||bruto-irpf!==liquido){incidencias.sinImporteMutua++;continue}
+  fm.n++;fm.bruto+=bruto;fm.irpf+=irpf;fm.liquido+=liquido;
+  sumar(metodos.mutua,liquido);dia(f.fecha_cobro).mutua+=liquido;
+ }
+ const totalCobrado=Object.values(metodos).reduce((s,v)=>s+v.centimos,0);
+ return {...l,clinica:String(clinica||"AMR Clínicas de Fisioterapia"),generado:generado.toLocaleString("es-ES",{timeZone:"Europe/Madrid"}),grupos:g,metodos,dias:Object.entries(dias).sort(([a],[b])=>a.localeCompare(b)),facturasMutua:fm,totalCobrado,incidencias};
+}
+async function filasResumenAMR(tabla,columnas,filtros,epoch,cid){
+ const filas=[];let ultimo=null;
+ for(;;){
+  if(epoch!==accessEpoch||!puedeResumenMensual()||clinicaId()!==cid)throw Error("La sesión de clínica ha cambiado.");
+  let q=sb.from(tabla).select(columnas).eq("clinica_id",cid);
+  for(const [op,col,valor] of filtros)q=q[op](col,valor);
+  if(ultimo!==null)q=q.gt("id",ultimo);
+  const r=await q.order("id",{ascending:true}).limit(500);if(r.error)throw r.error;
+  const lote=r.data||[];if(!lote.length)break;
+  filas.push(...lote);const siguiente=lote.at(-1).id;if(siguiente===ultimo||siguiente==null)throw Error("No se pudo completar la lectura paginada.");
+  ultimo=siguiente;
+ }
+ return filas;
+}
+async function consultarResumenAMR(mes,epoch,cid){
+ const l=limitesMesAMR(mes);
+ const cols="id,fecha,estado,precio,estado_pago,metodo_pago,fecha_pago,tratamiento_mutua_id";
+ const [sesiones,cobros,mutua]=await Promise.all([
+  filasResumenAMR("citas",cols,[["gte","fecha",l.inicio],["lt","fecha",l.fin]],epoch,cid),
+  filasResumenAMR("citas",cols,[["eq","estado_pago","pagado"],["eq","estado","Realizada"],["is","tratamiento_mutua_id",null],["gte","fecha_pago",l.inicio],["lt","fecha_pago",l.fin]],epoch,cid),
+  filasResumenAMR("facturas","id,tratamiento_mutua_id,estado_cobro,fecha_cobro,total,retencion_irpf,total_liquido",[["eq","estado_cobro","pagada"],["gte","fecha_cobro",l.inicio],["lt","fecha_cobro",l.fin]],epoch,cid)
+ ]);
+ if(epoch!==accessEpoch||!puedeResumenMensual()||clinicaId()!==cid)throw Error("La sesión de clínica ha cambiado.");
+ return resumenContableAMR(mes,sesiones,cobros,mutua,clinicaActiva?.nombre);
+}
+function initResumenMensual(){
+ const sec=document.getElementById("facturas"),dash=document.getElementById("dashboard");if(!sec)return;
+ if(!puedeResumenMensual()){document.getElementById("amrResumenMensual")?.remove();document.getElementById("amrResumenInicio")?.remove();return}
+ if(!document.getElementById("amrResumenMensual")){
+  const card=document.createElement("div");card.id="amrResumenMensual";card.className="card amr-monthly-report";
+  card.innerHTML='<div class="cardHead"><div><h2>Resumen mensual de citas y cobros</h2><p>Actividad por fecha de sesión y cobros por fecha de pago.</p></div></div><div class="amr-monthly-controls"><label>Mes<input id="amrMesResumen" type="month" onchange="cambiarMesResumenAMR()"></label><button type="button" class="btn light" onclick="ejecutarResumenAMR(false)" id="amrVerResumen">Ver resumen</button><button type="button" class="btn" onclick="ejecutarResumenAMR(true)" id="amrPdfResumen">Descargar PDF</button></div><p id="amrEstadoResumen" role="status" aria-live="polite"></p><div id="amrVistaResumen"></div>';
+  sec.prepend(card);document.getElementById("amrMesResumen").value=mesActualAMR();
+ }
+ if(dash&&!document.getElementById("amrResumenInicio")){
+  const top=dash.querySelector(".topbar");
+  if(top){const btn=document.createElement("button");btn.type="button";btn.className="btn light";btn.id="amrResumenInicio";btn.textContent="Resumen mensual";btn.onclick=()=>{showSection("facturas");document.getElementById("amrResumenMensual")?.scrollIntoView?.({behavior:"smooth",block:"start"})};top.appendChild(btn)}
+ }
+}
+function cambiarMesResumenAMR(){
+ revisionResumenMensual++;resumenMensualEnCurso=false;
+ document.getElementById("amrVistaResumen")?.replaceChildren();
+ const estado=document.getElementById("amrEstadoResumen");if(estado)estado.textContent="";
+ for(const id of ["amrVerResumen","amrPdfResumen"])if(document.getElementById(id))document.getElementById(id).disabled=false;
+}
+function vistaResumenAMR(r){
+ const g=r.grupos,f=r.facturasMutua,i=r.incidencias;
+ const lineas=[["Confirmadas (programadas)",g.confirmadas,false],["Pendientes de confirmar",g.pendientesConfirmar,false],["Realizadas (asistencia confirmada)",g.realizadas,true],["Realizadas y pagadas",g.pagadas,true],["Realizadas pendientes de pago",g.pendientes,true],["Realizadas sin verificar",g.sinVerificar,true],["Canceladas",g.canceladas,false],["Otros estados",g.otros,false]];
+ const table=(headers,rows)=>'<div class="amr-report-table-wrap"><table class="amr-report-table"><thead><tr>'+headers.map(h=>'<th>'+escapeFactura(h)+'</th>').join("")+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(v=>'<td>'+escapeFactura(v)+'</td>').join("")+'</tr>').join("")+'</tbody></table></div>';
+ const problemas=Object.values(i).reduce((a,b)=>a+b,0);
+ return '<div class="amr-report-kpis"><div><small>Cobrado en el mes</small><b>'+eurosResumenAMR(r.totalCobrado)+'</b></div><div><small>Realizadas pendientes de pago</small><b>'+eurosResumenAMR(g.pendientes.centimos)+'</b></div><div><small>Sesiones realizadas</small><b>'+g.realizadas.n+'</b></div></div><div class="amr-report-grid"><div><h3>Actividad del mes</h3>'+table(["Estado actual","Citas","Valor"],lineas.map(([n,x,importe])=>[n,x.n,importe?eurosResumenAMR(x.centimos):"-"]))+'</div><div><h3>Cobros por fecha de pago</h3>'+table(["Método","Registros","Importe"],metodosResumenAMR.map(([key,n])=>[n,r.metodos[key].n,eurosResumenAMR(r.metodos[key].centimos)]).concat([["Total cobrado","",eurosResumenAMR(r.totalCobrado)]]))+'<p>Fraternidad: '+f.n+' facturas cobradas. Bruto '+eurosResumenAMR(f.bruto)+' · IRPF '+eurosResumenAMR(f.irpf)+' · Líquido '+eurosResumenAMR(f.liquido)+'.</p></div></div><p class="amr-report-note">El valor de sesiones refleja el estado actual al emitir el informe, no el saldo histórico a cierre de mes. Las facturas privadas no se suman aparte para evitar duplicidades.</p>'+(problemas?'<p role="alert" class="amr-report-warning">Revisar datos incompletos: sesiones sin precio '+i.sinPrecio+', pagadas sin fecha '+i.sinFechaPago+', cobros sin importe '+i.sinImporteCobro+', facturas mutua con importes incompletos '+i.sinImporteMutua+'.</p>':"");
+}
+async function ejecutarResumenAMR(descargar){
+ if(!puedeResumenMensual()||resumenMensualEnCurso)return;
+ const mes=document.getElementById("amrMesResumen")?.value||"",epoch=accessEpoch,cid=clinicaId(),revision=++revisionResumenMensual;
+ const estado=document.getElementById("amrEstadoResumen"),vista=document.getElementById("amrVistaResumen");
+ const vigente=()=>epoch===accessEpoch&&revision===revisionResumenMensual&&puedeResumenMensual()&&clinicaId()===cid;
+ resumenMensualEnCurso=true;const botones=["amrVerResumen","amrPdfResumen"].map(id=>document.getElementById(id));botones.forEach(el=>{if(el)el.disabled=true});
+ if(estado)estado.textContent="Consultando los registros del mes...";if(vista)vista.replaceChildren();
+ try{
+  const r=await consultarResumenAMR(mes,epoch,cid);if(!vigente())return;
+  if(vista)vista.innerHTML=vistaResumenAMR(r);
+  if(descargar){const pdf=pdfResumenMensualAMR(r),url=URL.createObjectURL(new Blob([pdf],{type:"application/pdf"}));const link=document.createElement("a");link.href=url;link.download="AMR-resumen-mensual-"+mes+".pdf";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1500)}
+  if(estado)estado.textContent=descargar?"PDF generado. Revisa las descargas del navegador.":"Resumen actualizado: "+r.titulo+".";
+ }catch(e){if(vigente()&&estado)estado.textContent="No se pudo generar el resumen: "+e.message}
+ finally{if(vigente()){resumenMensualEnCurso=false;botones.forEach(el=>{if(el)el.disabled=false})}}
+}
+/* Small self-contained PDF 1.4 writer: standard Helvetica/WinAnsi, no external service or patient identifiers. */
+function pdfResumenMensualAMR(r){
+ const W=595.28,H=841.89,M=42,ancho=W-2*M,teal="0.05 0.39 0.40",ink="0.12 0.20 0.25",muted="0.30 0.37 0.42",pale="0.91 0.96 0.96",stripe="0.96 0.97 0.98";
+ const pages=[];let ops=[];
+ const esc=s=>String(s??"").normalize("NFC").replace(/\u20ac/g,"\x80").replace(/[\u2013\u2014]/g,"-").replace(/[^\x20-\xff]/g,"?").replace(/([\\()])/g,"\\$1");
+ const width=(s,size,bold)=>String(s).split("").reduce((w,c)=>w+(c===" "?0.278:"ilI.,:;'!|".includes(c)?0.27:"mwMW@%".includes(c)?0.84:/[0-9]/.test(c)?0.556:/[A-ZÁÉÍÓÚÑ]/.test(c)?0.66:0.51),0)*size*(bold?1.04:1);
+ const txt=(s,x,y,size=10,bold=false,color=ink,align="left")=>{if(align==="right")x-=width(s,size,bold);ops.push("BT /"+(bold?"F2":"F1")+" "+size+" Tf "+color+" rg "+x.toFixed(2)+" "+(H-y).toFixed(2)+" Td ("+esc(s)+") Tj ET")};
+ const rect=(x,y,w,h,color)=>ops.push(color+" rg "+x.toFixed(2)+" "+(H-y-h).toFixed(2)+" "+w.toFixed(2)+" "+h.toFixed(2)+" re f");
+ const rule=(y)=>rect(M,y,ancho,0.65,"0.78 0.83 0.86");
+ const header=(titulo,sub)=>{rect(0,0,W,7,teal);txt(String(r.clinica).slice(0,76),M,32,12,true,teal);txt(titulo,M,65,23,true);txt(sub,M,85,11,false,muted);rule(96)};
+ const footer=(n,total)=>{rule(808);txt("AMR · Informe interno de gestión",M,824,8,false,muted);txt(n+" / "+total,W-M,824,8,false,muted,"right");pages.push(ops.join("\n"));ops=[]};
+ const table=(headers,rows,widths,y,rowH=20,size=10)=>{
+  rect(M,y,ancho,rowH,teal);let x=M;
+  headers.forEach((v,i)=>{txt(v,i===0?x+7:x+widths[i]-7,y+rowH-6,size,true,"1 1 1",i===0?"left":"right");x+=widths[i]});
+  y+=rowH;
+  rows.forEach((row,n)=>{if(n%2===0)rect(M,y,ancho,rowH,stripe);let x=M;row.forEach((v,i)=>{txt(v,i===0?x+7:x+widths[i]-7,y+rowH-6,size,false,ink,i===0?"left":"right");x+=widths[i]});y+=rowH});
+  rule(y);return y;
+ };
+ const g=r.grupos,i=r.incidencias,f=r.facturasMutua,format=n=>cifraResumenAMR(n);
+ header("Resumen mensual de citas y cobros",r.titulo+"  |  Emitido: "+r.generado);
+ rect(M,110,ancho,49,pale);txt("COBRADO EN EL MES",M+12,127,9,true,teal);txt(eurosResumenAMR(r.totalCobrado),M+12,149,20,true,teal);
+ txt("Pendiente de pago (sesiones del mes)",W-M-12,128,9,false,muted,"right");txt(eurosResumenAMR(g.pendientes.centimos),W-M-12,149,17,true,ink,"right");
+ txt("1. Actividad por fecha de sesión",M,185,13,true,teal);
+ let filas=[["Confirmadas (programadas)",g.confirmadas.n,"-"],["Pendientes de confirmar",g.pendientesConfirmar.n,"-"],["Realizadas (asistencia confirmada)",g.realizadas.n,format(g.realizadas.centimos)],["  Realizadas y pagadas",g.pagadas.n,format(g.pagadas.centimos)],["  Realizadas pendientes de pago",g.pendientes.n,format(g.pendientes.centimos)],["  Realizadas sin verificar",g.sinVerificar.n,format(g.sinVerificar.centimos)],["Canceladas",g.canceladas.n,"-"],["Otros estados",g.otros.n,"-"]];
+ table(["Estado actual","Citas","Valor (EUR)"],filas,[ancho-175,65,110],195,17,9.5);
+ txt("2. Cobros por fecha de pago",M,374,13,true,teal);
+ let cobros=metodosResumenAMR.map(([key,n])=>[n,r.metodos[key].n,format(r.metodos[key].centimos)]);
+ cobros.push(["TOTAL COBRADO","",format(r.totalCobrado)]);
+ table(["Método / ingreso","Registros","Importe (EUR)"],cobros,[ancho-175,65,110],384,17,9.5);
+ txt("Fraternidad-Muprespa: facturas cobradas",M,540,12,true,teal);
+ table(["Concepto","Facturas","Importe (EUR)"],[["Importe bruto",f.n,format(f.bruto)],["Retención IRPF","",format(f.irpf)],["Líquido cobrado (incluido en el total)","",format(f.liquido)]],[ancho-175,65,110],550,17,9.5);
+ txt("Criterios del informe",M,638,11,true);
+ const notas=["Actividad: valor y estado actual de las sesiones del mes al emitir el informe.","Cobros: fecha de pago registrada, aunque la sesión corresponda a otro mes.","Fraternidad se suma por líquido de factura, no por el valor individual de cada sesión.","Facturas privadas no se suman aparte para evitar duplicidades; informe interno, no libro fiscal."];
+ notas.forEach((s,j)=>txt(s,M,653+j*13,8.5,false,muted));
+ if(Object.values(i).some(Boolean)){txt("Datos a revisar: sesiones sin precio "+i.sinPrecio+", pagadas sin fecha "+i.sinFechaPago+", cobros sin importe "+i.sinImporteCobro+".",M,716,8.5,true,"0.60 0.18 0.12");txt("Facturas de mutua con importes incompletos o incoherentes: "+i.sinImporteMutua+".",M,729,8.5,true,"0.60 0.18 0.12")}
+ footer(1,2);
+ header("Detalle diario de cobros",r.titulo+"  |  Importes en euros");
+ const widths=[54,65,65,65,65,65,65,ancho-54-65*6];
+ const rows=r.dias.map(([dia,vals])=>[dia.slice(8,10)+"/"+dia.slice(5,7),...metodosResumenAMR.map(([key])=>vals[key]?format(vals[key]):"-"),format(Object.values(vals).reduce((s,n)=>s+n,0))]);
+ if(!rows.length)rows.push(["Sin cobros","-","-","-","-","-","-","-"]);
+ rows.push(["TOTAL",...metodosResumenAMR.map(([key])=>format(r.metodos[key].centimos)),format(r.totalCobrado)]);
+ table(["Día","Efectivo","Bizum","Tarjeta","Transf.","Otros","Mutua","Total"],rows,widths,111,19,8.3);
+ txt("Mutua: ingreso líquido de facturas cobradas. Otros: método distinto o no especificado.",M,772,8.5,false,muted);footer(2,2);
+ const objects=[null,"<< /Type /Catalog /Pages 2 0 R >>",null,"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>","<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"];
+ const kids=[];
+ for(const stream of pages){const pid=objects.length,sid=pid+1;kids.push(pid+" 0 R");objects.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 "+W+" "+H+"] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents "+sid+" 0 R >>","<< /Length "+stream.length+" >>\nstream\n"+stream+"\nendstream")}
+ objects[2]="<< /Type /Pages /Kids ["+kids.join(" ")+"] /Count "+pages.length+" >>";
+ let out="%PDF-1.4\n%\xe2\xe3\xcf\xd3\n";const offsets=[0];
+ for(let k=1;k<objects.length;k++){offsets[k]=out.length;out+=k+" 0 obj\n"+objects[k]+"\nendobj\n"}
+ const xref=out.length;out+="xref\n0 "+objects.length+"\n0000000000 65535 f \n";
+ for(let k=1;k<objects.length;k++)out+=String(offsets[k]).padStart(10,"0")+" 00000 n \n";
+ out+="trailer\n<< /Size "+objects.length+" /Root 1 0 R >>\nstartxref\n"+xref+"\n%%EOF\n";
+ return Uint8Array.from(out,c=>c.charCodeAt(0));
 }

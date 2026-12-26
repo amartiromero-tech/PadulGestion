@@ -287,3 +287,24 @@ textarea{min-height:90px} .search{margin-bottom:12px}
 .calendar-hidden-event small{display:block;font-size:10px;font-weight:500;margin-top:3px}
 .calendar-hidden-event:hover,.calendar-hidden-event:focus-visible{background:#e2e8f0;outline:2px solid #64748b;outline-offset:1px}
 .cell-occupied-filtered{box-shadow:inset 0 0 0 1px rgba(100,116,139,.28)}
+
+/* Monthly financial summary: readable in the clinic and on a tablet. */
+.amr-monthly-report{margin-bottom:18px}
+.amr-monthly-report .cardHead p{margin:4px 0;color:#526373;font-size:13px}
+.amr-monthly-controls{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin:12px 0}
+.amr-monthly-controls label{display:flex;flex-direction:column;gap:5px;font-weight:650;font-size:13px}
+.amr-monthly-controls input{min-height:42px;width:185px;margin:0}
+.amr-monthly-controls button{min-height:42px}
+.amr-report-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:14px 0}
+.amr-report-kpis>div{background:rgba(235,249,245,.85);border:1px solid #b7d8d1;border-radius:12px;padding:13px;display:grid;gap:5px}
+.amr-report-kpis b{font-size:22px;color:#0f6667}
+.amr-report-kpis small{color:#405263;font-size:12px;font-weight:600}
+.amr-report-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:16px}
+.amr-report-table-wrap{overflow:auto}
+.amr-report-table{border-collapse:collapse;width:100%;font-size:13px;table-layout:auto;background:rgba(255,255,255,.55)}
+.amr-report-table th,.amr-report-table td{padding:9px 8px;border-bottom:1px solid #dbe5e7;text-align:right;white-space:nowrap}
+.amr-report-table th:first-child,.amr-report-table td:first-child{text-align:left;white-space:normal;min-width:120px}
+.amr-report-table th{color:#0f6667;background:#eff8f6}
+.amr-report-table tbody tr:nth-child(even){background:rgba(241,245,249,.65)}
+.amr-report-note{font-size:12px;color:#526373}
+.amr-report-warning{font-size:12px;color:#9e3434}
