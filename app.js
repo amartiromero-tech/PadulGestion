@@ -6,6 +6,7 @@ let tratamientosMutua=[],mutuaSeleccionada=null,mutuaPlan=null,guardandoMutua=fa
 const rolesPermitidos=["admin","fisio","recepcion","supervisor"];
 function limpiarAcceso(){
  accessEpoch++;
+ limpiarAnamnesisAMR(true);limpiarFichaClinicaAMR(true);
  limpiarPanelCobrosAMR(true);limpiarCentroMutuaAMR(true);limpiarCierreDiarioAMR(true);limpiarRevisionAsistenciaAMR(true);limpiarDocsAMR(true);limpiarGastosAMR(true);
  revisionResumenMensual++;resumenMensualEnCurso=false;document.getElementById('amrResumenMensual')?.remove();document.getElementById('amrResumenInicio')?.remove();
  filtrosCalendario={busqueda:'',tipo:'todos',estado:'todos'};document.getElementById('amrFiltrosInicio')?.remove();document.getElementById('amrFiltrosAgenda')?.remove();
@@ -179,12 +180,13 @@ function showSection(id, btn){
  document.getElementById(id)?.classList.add("active");
  if(btn){document.querySelectorAll("nav button").forEach(b=>b.classList.remove("active"));btn.classList.add("active")}
  render();
+ if(id==="pacientes"&&document.getElementById("amrFichaClinica"))abrirFichaClinicaAMR(document.getElementById("pacienteId")?.value);
  if(id==="whatsappPro")cargarWaAutomatico();
  if(id==="legal"){setTimeout(setupFirma,250);setTimeout(setupFirma,700);}
 }
 
 function render(){
- initResumenMensual();initPanelCobrosAMR();initCentroMutuaAMR();initCierreDiarioAMR();initRevisionAsistenciaAMR();initDocsAMR();initGastosAMR();initCobrosAgenda();actualizarCobrosAgenda();initQuitarCita();actualizarQuitarCita();initAgendaBloqueos();renderBloqueosAgenda();initMutuaUI();renderMutuaPaciente();
+ initResumenMensual();initPanelCobrosAMR();initCentroMutuaAMR();initCierreDiarioAMR();initRevisionAsistenciaAMR();initDocsAMR();initGastosAMR();initCobrosAgenda();actualizarCobrosAgenda();initQuitarCita();actualizarQuitarCita();initAgendaBloqueos();renderBloqueosAgenda();initMutuaUI();renderMutuaPaciente();initAnamnesisAMR();initFichaClinicaAMR();
  renderSesionesPaciente(document.getElementById("pacienteId")?.value);
  fillSelects(); renderDashboard(); renderCalendar(); renderToday(); renderCitas(); renderPacientes(); renderLegalHistory(); loadHistoriaToForm(); renderFacturas();
 }
@@ -577,7 +579,7 @@ async function retirarCita(id,soloCancelar=false){
 // Compatibilidad con llamadas anteriores.
 async function deleteCita(id){return retirarCita(id)}
 
-function renderPacientes(){const q=(buscarPaciente?.value||"").toLowerCase(); pacientesList.innerHTML=pacientes.filter(p=>String(p.nombre||"").toLowerCase().includes(q)).map(p=>`<div class="item"><b>${escapeFactura(p.nombre)}</b><p>${escapeFactura(p.telefono||"")} · ${escapeFactura(p.nif||"")}${esRecepcion()?"":" · "+(p.tipo_paciente==="fraternidad"?"Fraternidad-Muprespa":p.tipo_paciente==="privado"?"Privado":"Sin clasificar")}</p><div class="row"><button class="btn light" onclick="editPaciente(${Number(p.id)})">Editar</button></div></div>`).join("")||"<p>Sin pacientes.</p>"}
+function renderPacientes(){const q=(buscarPaciente?.value||"").toLowerCase(); pacientesList.innerHTML=pacientes.filter(p=>String(p.nombre||"").toLowerCase().includes(q)).map(p=>`<div class="item"><b>${escapeFactura(p.nombre)}</b><p>${escapeFactura(p.telefono||"")} · ${escapeFactura(p.nif||"")}${esRecepcion()?"":" · "+(p.tipo_paciente==="fraternidad"?"Fraternidad-Muprespa":p.tipo_paciente==="privado"?"Privado":"Sin clasificar")}</p><div class="row"><button class="btn light" onclick="editPaciente(${Number(p.id)})">Abrir ficha</button></div></div>`).join("")||"<p>Sin pacientes.</p>"}
 // Sessions derived from the existing appointment history; payment status is not inferred.
 function renderSesionesPaciente(id){
  const box=document.getElementById("amrSesionesPaciente");if(!box)return;
@@ -590,6 +592,8 @@ function renderSesionesPaciente(id){
 document.addEventListener("DOMContentLoaded",()=>{const field=document.getElementById("pacienteId");if(!field)return;const parent=field.closest(".card")||field.parentElement;const panel=document.createElement("details");panel.id="amrSesionesPanel";panel.hidden=true;const summary=document.createElement("summary");summary.textContent="Sesiones";const body=document.createElement("div");body.id="amrSesionesPaciente";body.hidden=true;panel.append(summary,body);parent.append(panel);panel.addEventListener("toggle",()=>{if(panel.open)renderSesionesPaciente(field.value);});});
 
 function newPaciente(){
+  if(!puedeCambiarAnamnesisAMR())return;
+  limpiarAnamnesisAMR();limpiarFichaClinicaAMR();
   const titulo=document.getElementById?.("pacienteFormTitulo");
   if(titulo)titulo.textContent="Nuevo paciente";
   pacienteId.value="";renderSesionesPaciente(null);const panel=document.getElementById("amrSesionesPanel");if(panel)panel.open=false;
@@ -600,6 +604,7 @@ function newPaciente(){
   pacNotas.value="";mutuaSeleccionada=null;initMutuaUI();if(document.getElementById('amrTipoPaciente'))document.getElementById('amrTipoPaciente').value='privado';renderMutuaPaciente();
 }
 function editPaciente(id){
+  if(!puedeCambiarAnamnesisAMR())return;
   const p=paciente(id);
   if(!p.id)return;
   const titulo=document.getElementById?.("pacienteFormTitulo");
@@ -611,11 +616,13 @@ function editPaciente(id){
   pacNif.value=p.nif||"";
   pacDireccion.value=p.direccion||"";
   pacNotas.value=p.notas||"";mutuaSeleccionada=null;initMutuaUI();if(document.getElementById('amrTipoPaciente'))document.getElementById('amrTipoPaciente').value=p.tipo_paciente||'';renderMutuaPaciente();
+  abrirAnamnesisAMR(p.id);abrirFichaClinicaAMR(p.id);
 }
 let guardandoPaciente=false;
 async function savePaciente(){
   if(guardandoPaciente)return;
-  const id=pacienteId.value;
+  const anam=fichaAnamnesisAMR;if(vigenteAnamnesisAMR(anam)&&(anam.guardando||anam.subiendo||anam.cargada&&!igualesAnamnesisAMR(anam.base,valoresAnamnesisAMR())||anamElAMR("Archivo")?.files?.length))return alert("Guarda primero la anamnesis o el archivo pendiente antes de guardar los datos administrativos.");
+  const id=pacienteId.value,epoch=accessEpoch;
   const data={
     nombre:pacNombre.value.trim(),
     telefono:pacTelefono.value,
@@ -651,21 +658,23 @@ async function savePaciente(){
 
   if(r.error)throw r.error;if(!r.data?.id)throw new Error("No se confirmó el paciente.");
   }catch(e){
-    alert("Error guardando paciente: "+e.message);
+    if(epoch===accessEpoch)alert("Error guardando paciente: "+e.message);
     return;
   }finally{
     guardandoPaciente=false;
   }
 
+  if(epoch!==accessEpoch)return;
   newPaciente();
 
-  await loadCloud();
+  try{await loadCloud()}catch(e){if(epoch===accessEpoch)alert("Paciente guardado, pero no se pudo recargar la lista. Recarga la página antes de volver a guardarlo: "+e.message);return;}
+  if(epoch!==accessEpoch)return;
   alert(data.tipo_paciente==="fraternidad"?"Paciente guardado. Ábrelo en el listado para crear o gestionar su expediente.":"Paciente guardado");
 }
 async function deletePaciente(id){alert("El borrado de pacientes está deshabilitado para conservar su historial.");}
 
 function loadHistoriaToForm(){const pid=Number(histPaciente.value||selectedPacienteId||0); const h=historias.find(x=>x.paciente_id==pid)||{}; histMotivo.value=h.motivo||"";histExploracion.value=h.exploracion||"";histDiagnostico.value=h.diagnostico||"";histObjetivos.value=h.objetivos||"";histEjercicios.value=h.ejercicios||"";renderEvoluciones(h.evoluciones||[])}
-function renderEvoluciones(evos){evolucionesList.innerHTML=(evos||[]).map(e=>`<div class="item"><b>${new Date(e.fecha).toLocaleString("es-ES")}</b><p>${e.texto}</p></div>`).join("")||"<p>Sin evoluciones.</p>"}
+function renderEvoluciones(evos){evolucionesList.innerHTML=(evos||[]).map(e=>`<div class="item"><b>${new Date(e.fecha).toLocaleString("es-ES")}</b><p>${escapeFactura(e.texto)}</p></div>`).join("")||"<p>Sin evoluciones.</p>"}
 let guardandoHistoria=false;
 async function guardarHistoriaPaciente(pid, campos={}, evolucion=null){
  if(guardandoHistoria)return null;
@@ -703,6 +712,7 @@ async function guardarHistoriaPaciente(pid, campos={}, evolucion=null){
    if(Number(histPaciente.value)===pid){
      try{renderEvoluciones(result.data.evoluciones||[]);}catch(e){alert("Historia guardada, pero no se pudo actualizar la pantalla. Recarga la historia para verla.");}
    }
+   renovarFichaClinicaAMR(pid);
    return result.data;
  }catch(e){
    if(epoch===accessEpoch)alert("No se pudo guardar la historia: "+e.message+" El texto se conserva para que puedas revisarlo.");
@@ -832,14 +842,14 @@ async function saveLegal(){
   if(Number(legalPaciente.value)===pid && legalTipo.value===tipo && legalNotas.value===notas && legalAcepta.checked && firmaData()===firma){
    clearFirma();legalAcepta.checked=false;
   }
-  limpiarDocsAMR();renderLegalHistory();
+  limpiarDocsAMR();renderLegalHistory();renovarFichaClinicaAMR(pid);
   alert("Documento guardado.");
  }catch(e){
   if(epoch===accessEpoch)alert(confirmado?"Documento guardado, pero no se pudo actualizar la pantalla. Recarga para consultarlo.":"No se pudo confirmar el documento: "+(e.message||e)+" La firma y las observaciones se conservan. Consulta el historial antes de reintentar.");
  }finally{guardandoLegal=false}
 }
 
-function renderLegalHistory(){const pid=Number(legalPaciente.value||0); const docs=[...consentimientos.filter(x=>x.paciente_id==pid),...firmasSesiones.filter(x=>x.paciente_id==pid).map(x=>({...x,tipo:"sesion"}))]; legalHistory.innerHTML=docs.map(d=>`<div class="item"><b>${legalDocs[d.tipo]?.[0]||d.tipo}</b><p>${new Date(d.created_at||d.fecha).toLocaleString("es-ES")}</p></div>`).join("")||"<p>Sin documentos.</p>"}
+function renderLegalHistory(){const pid=Number(legalPaciente.value||0); const docs=[...consentimientos.filter(x=>x.paciente_id==pid),...firmasSesiones.filter(x=>x.paciente_id==pid).map(x=>({...x,tipo:"sesion"}))]; legalHistory.innerHTML=docs.map(d=>`<div class="item"><b>${escapeFactura(nombreDocumentoFichaAMR(d.tipo))}</b><p>${new Date(d.created_at||d.fecha).toLocaleString("es-ES")}</p></div>`).join("")||"<p>Sin documentos.</p>"}
 function printLegal(){const p=paciente(Number(legalPaciente.value)); const d=legalDocs[legalTipo.value]; printArea.innerHTML=`<h1>AMR Clínicas Fisioterapia</h1><h2>${d[0]}</h2><p><b>Paciente:</b> ${p.nombre||""}</p><p>${d[1]}</p><p><b>Observaciones:</b> ${legalNotas.value}</p><img src="${firmaData()}" style="width:360px;border:1px solid #ddd;border-radius:12px">`; window.print();}
 
 
@@ -1553,8 +1563,8 @@ function tasaTarjetaAMR(v){
  return Math.round(n*100);
 }
 function etiquetaTasaTarjetaAMR(bps){return (bps/100).toLocaleString("es-ES",{minimumFractionDigits:2,maximumFractionDigits:2})+" %"}
-function resumenContableAMR(mes,sesiones,cobros,mutua,clinica="AMR Clínicas de Fisioterapia",generado=new Date(),tasaBps=95){
- const l=limitesMesAMR(mes),g={confirmadas:nuevoGrupoAMR(),pendientesConfirmar:nuevoGrupoAMR(),realizadas:nuevoGrupoAMR(),pagadas:nuevoGrupoAMR(),pendientes:nuevoGrupoAMR(),sinVerificar:nuevoGrupoAMR(),canceladas:nuevoGrupoAMR(),otros:nuevoGrupoAMR()};
+function resumenContableAMR(mes,sesiones,cobros,mutua,clinica="AMR Clínicas de Fisioterapia",generado=new Date(),tasaBps=95,periodo=null){
+ const l=periodo||limitesMesAMR(mes),g={confirmadas:nuevoGrupoAMR(),pendientesConfirmar:nuevoGrupoAMR(),realizadas:nuevoGrupoAMR(),pagadas:nuevoGrupoAMR(),pendientes:nuevoGrupoAMR(),sinVerificar:nuevoGrupoAMR(),canceladas:nuevoGrupoAMR(),otros:nuevoGrupoAMR()};
  const metodos=Object.fromEntries(metodosResumenAMR.map(([key])=>[key,nuevoGrupoAMR()]));
  const dias={}, incidencias={sinPrecio:0,sinFechaPago:0,sinImporteCobro:0,sinImporteMutua:0},fm={n:0,bruto:0,irpf:0,liquido:0};
  const enMes=d=>typeof d==="string"&&d>=l.inicio&&d<l.fin;
@@ -1678,7 +1688,42 @@ function pdfResumenMensualAMR(r,arqueo=null,balance=null){
   rule(y);return y;
  };
  const g=r.grupos,i=r.incidencias,f=r.facturasMutua,t=r.tarjeta,format=n=>cifraResumenAMR(n);
- if(balance!==null){
+ if(balance?.periodo){
+  const b=balance,t=b.total,l=b.periodo;
+  const sub=l.titulo+(l.parcial?" · hasta "+fechaFactura(l.corte):"")+" | "+r.generado;
+  header("Balance "+(l.tipo==="anual"?"anual":"trimestral")+" de tesorería",sub);
+  rect(M,110,ancho,58,pale);
+  [["Cobros registrados",r.totalCobrado],["Gastos pagados",t.pagado],["Balance registrado",b.balance]].forEach(([label,n],j)=>{const x=M+10+j*ancho/3;txt(label,x,130,9,true,teal);txt(eurosResumenAMR(n),x,152,14,true,ink)});
+  txt("Sesiones pendientes de cobro: "+eurosResumenAMR(g.pendientes.centimos),M,188,10,true);
+  txt("Gastos pendientes de pago: "+eurosResumenAMR(t.pendiente),M,204,10,true);
+  txt("1. Balance por meses (EUR)",M,230,13,true,teal);
+  const filas=b.meses.map(m=>[m.mes,format(m.cobros),format(m.gastos),format(m.balance),format(m.pendienteCobro),format(m.pendienteGasto)]);
+  filas.push(["TOTAL",format(r.totalCobrado),format(t.pagado),format(b.balance),format(g.pendientes.centimos),format(t.pendiente)]);
+  let y=table(["Mes","Cobros","Gastos pag.","Balance","Pend. cobro","Pend. gasto"],filas,[ancho-450,90,90,90,90,90],240,18,8.5);
+  txt("2. Cobros por método (EUR)",M,y+27,13,true,teal);
+  y=table(["Método","Registros","Importe"],metodosResumenAMR.map(([key,n])=>[n,r.metodos[key].n,format(r.metodos[key].centimos)]).concat([["TOTAL","",format(r.totalCobrado)]]),[ancho-175,65,110],y+37,18,9);
+  txt("Importes según fechas de cobro y pago registradas, no beneficio fiscal.",M,y+20,9,false,muted);
+  txt("Pendientes: estado actual de los registros del periodo, no deuda total.",M,y+34,9,false,muted);
+  footer(1,2);
+  header("Detalle económico y actividad",sub);
+  txt("3. Gastos por categoría (EUR)",M,116,13,true,teal);
+  table(["Categoría","Registrados","Pagados","Pendientes"],categoriasGastoAMR.map(([k,n])=>[n,format(b.grupos[k].registrado),format(b.grupos[k].pagado),format(b.grupos[k].pendiente)]).concat([["TOTAL",format(t.registrado),format(t.pagado),format(t.pendiente)]]),[ancho-255,85,85,85],126,18,9);
+  txt("4. Actividad por fecha de cita",M,400,13,true,teal);
+  table(["Estado actual","Citas","Valor (EUR)"],[["Confirmadas (programadas)",g.confirmadas.n,"-"],["Realizadas",g.realizadas.n,format(g.realizadas.centimos)],["Realizadas pagadas",g.pagadas.n,format(g.pagadas.centimos)],["Realizadas pendientes de pago",g.pendientes.n,format(g.pendientes.centimos)],["Realizadas sin verificar",g.sinVerificar.n,format(g.sinVerificar.centimos)]],[ancho-175,65,110],410,18,9);
+  txt("5. Fraternidad y Softpay",M,540,13,true,teal);
+  txt("Facturas Fraternidad cobradas: "+f.n+" · Bruto "+eurosResumenAMR(f.bruto),M,559,10);
+  txt("IRPF "+eurosResumenAMR(f.irpf)+" · Líquido "+eurosResumenAMR(f.liquido)+" incluido en cobros.",M,575,10);
+  txt("Comisión Softpay estimada (0,95 %): "+eurosResumenAMR(r.tarjeta.comision)+"; no deducida.",M,591,10);
+  txt("Criterios del balance",M,621,11,true,teal);
+  ["Fraternidad se cobra por líquido de factura; el pendiente de sesiones es bruto.",
+   "Gastos pendientes: por fecha del gasto; pagados: por fecha de pago.",
+   "Las facturas privadas no se suman aparte. Gastos anulados excluidos.",
+   "Pendientes: estado actual, no saldo histórico ni deuda total de la clínica.",
+   "Solo incluye movimientos registrados en AMR; no sustituye la contabilidad oficial.",
+   "Registra las comisiones reales como gasto; verifica las liquidaciones de tarjeta."].forEach((line,j)=>txt(line,M,639+j*14,9,false,muted));
+  if(t.incidencias||Object.values(i).some(Boolean))txt("Hay incidencias de datos: revisa los informes mensuales antes de utilizarlo.",M,740,9,true,"0.60 0.18 0.12");
+  footer(2,2);
+ }else if(balance!==null){
   const b=balance,t=b.total;
   header("Balance mensual de cobros y gastos",r.titulo+"  |  Consulta: "+r.generado);
   rect(M,110,ancho,58,pale);
@@ -2540,8 +2585,8 @@ function validarGastoAMR(raw){
  }
  return {fecha,categoria:raw.categoria,concepto,proveedor,referencia,importe_centimos:importeGastoAMR(raw.importe),fecha_pago,metodo_pago};
 }
-function prepararBalanceGastosAMR(mes,emitidos,pagados,resumen){
- const l=limitesMesAMR(mes),enMes=d=>typeof d==="string"&&d>=l.inicio&&d<l.fin;
+function prepararBalanceGastosAMR(mes,emitidos,pagados,resumen,periodo=null){
+ const l=periodo||limitesMesAMR(mes),enMes=d=>typeof d==="string"&&d>=l.inicio&&d<l.fin;
  const unicos=new Map([...emitidos,...pagados].map(g=>[String(g.id),g]));
  const grupos=Object.fromEntries(categoriasGastoAMR.map(([k])=>[k,{registrado:0,pagado:0,pendiente:0,n:0}]));
  const total={registrado:0,pagado:0,pendiente:0,anulados:0,incidencias:0};
@@ -2561,12 +2606,13 @@ function prepararBalanceGastosAMR(mes,emitidos,pagados,resumen){
  return {...l,filas,grupos,total,resumen,balance};
 }
 function gastoElAMR(k){return document.getElementById("amrGasto"+k)}
-function limpiarGastosAMR(eliminar=false){
+function limpiarGastosAMR(eliminar=false,reiniciarPeriodo=true){
+ if(eliminar||reiniciarPeriodo)limpiarBalancePeriodoAMR();
  revGastosAMR++;datosGastosAMR=null;cargandoGastosAMR=false;limiteGastosAMR=40;
  if(eliminar){clinicaFormGastosAMR=null;editGastoAMR=null;draftGastoAMR=null;escribiendoGastoAMR=false;document.getElementById("gastosSec")?.remove();document.getElementById("amrGastosNav")?.remove();return}
  gastoElAMR("Vista")?.replaceChildren();
- const estado=gastoElAMR("Aviso"),btn=gastoElAMR("Actualizar"),pdf=gastoElAMR("PDF");
- if(estado)estado.textContent="Pulsa Actualizar para consultar el mes.";if(btn)btn.disabled=escribiendoGastoAMR;if(pdf)pdf.disabled=true;
+ const estado=gastoElAMR("Aviso"),btn=gastoElAMR("Actualizar"),pdf=gastoElAMR("PDF"),csv=gastoElAMR("CSV");
+ if(estado)estado.textContent="Pulsa Actualizar para consultar el mes.";if(btn)btn.disabled=escribiendoGastoAMR;if(pdf)pdf.disabled=true;if(csv)csv.disabled=true;
 }
 function formularioGastoNuevoAMR(){
  editGastoAMR=null;draftGastoAMR=null;
@@ -2584,7 +2630,8 @@ function actualizarPagoGastoAMR(){
 }
 function bloqueoFormularioGastoAMR(valor){
  for(const k of ["Fecha","Categoria","Concepto","Proveedor","Referencia","Importe","Estado","FechaPago","Metodo","Guardar","Nuevo","Mes","Actualizar"])if(gastoElAMR(k))gastoElAMR(k).disabled=valor;
- const pdf=gastoElAMR("PDF");if(pdf)pdf.disabled=valor||!datosGastosAMR;
+ for(const k of ["PDF","CSV"]){const b=gastoElAMR(k);if(b)b.disabled=valor||!datosGastosAMR;}
+ const periodoBtn=periodoElAMR("Consultar");if(periodoBtn)periodoBtn.disabled=valor||cargandoBalancePeriodoAMR;
 }
 function initGastosAMR(){
  const dash=document.getElementById("dashboard");if(!dash)return;
@@ -2594,7 +2641,7 @@ function initGastosAMR(){
  if(!document.getElementById("gastosSec")){
   const sec=document.createElement("section");sec.id="gastosSec";sec.className="section";
   const opts=(lst,placeholder)=>'<option value="">'+placeholder+'</option>'+lst.map(([k,n])=>'<option value="'+k+'">'+escapeFactura(n)+'</option>').join("");
-  sec.innerHTML='<header class="topbar"><div><h1>Control de gastos</h1><p>Pagos, gastos pendientes y balance mensual registrado.</p></div></header><div class="card amr-centro-mutua" id="amrGastoForm"><h2 id="amrGastoTitulo">Registrar gasto</h2><div class="amr-centro-filtros"><label>Fecha del gasto<input type="date" id="amrGastoFecha"></label><label>Categoría<select id="amrGastoCategoria">'+opts(categoriasGastoAMR,"Seleccionar categoría")+'</select></label><label>Importe (€)<input type="text" inputmode="decimal" id="amrGastoImporte" placeholder="0,00" maxlength="11"></label></div><div class="amr-centro-filtros"><label>Concepto<input id="amrGastoConcepto" maxlength="200" placeholder="Ej. Alquiler diciembre" autocomplete="off"></label><label>Proveedor (opcional)<input id="amrGastoProveedor" maxlength="120" autocomplete="off"></label><label>N.º justificante (opcional)<input id="amrGastoReferencia" maxlength="100" autocomplete="off"></label></div><div class="amr-centro-filtros"><label>Estado<select id="amrGastoEstado"><option value="pendiente">Pendiente de pago</option><option value="pagado">Pagado</option></select></label></div><div class="amr-centro-filtros" id="amrGastoPagoCampos" hidden><label>Fecha de pago<input id="amrGastoFechaPago" type="date"></label><label>Forma de pago<select id="amrGastoMetodo">'+opts(metodosGastoAMR,"Seleccionar forma de pago")+'</select></label></div><div class="amr-pendientes-actions"><button type="button" class="btn" id="amrGastoGuardar">Guardar gasto</button><button type="button" class="btn light" id="amrGastoNuevo">Nuevo / limpiar</button></div><p id="amrGastoFormAviso" role="status" aria-live="polite"></p></div><div class="card amr-centro-mutua"><div class="amr-monthly-controls"><label>Mes<input id="amrGastoMes" type="month"></label><button type="button" class="btn light" id="amrGastoActualizar">Actualizar</button><button type="button" class="btn" id="amrGastoPDF" disabled>Descargar PDF</button></div><div class="amr-centro-filtros"><label>Buscar gasto<input id="amrGastoBuscar" type="search" placeholder="Concepto, proveedor o justificante" autocomplete="off"></label><label>Categoría<select id="amrGastoFiltroCategoria"><option value="todos">Todas</option>'+categoriasGastoAMR.map(([k,n])=>'<option value="'+k+'">'+escapeFactura(n)+'</option>').join("")+'</select></label><label>Estado<select id="amrGastoFiltro"><option value="todos">Todos</option><option value="pagado">Pagados</option><option value="pendiente">Pendientes</option><option value="anulado">Anulados</option></select></label></div><p id="amrGastoAviso" role="status" aria-live="polite"></p><div id="amrGastoVista"></div></div>';
+  sec.innerHTML='<header class="topbar"><div><h1>Control de gastos</h1><p>Pagos, gastos pendientes y balances de tesorería.</p></div></header><div class="card amr-centro-mutua" id="amrGastoForm"><h2 id="amrGastoTitulo">Registrar gasto</h2><div class="amr-centro-filtros"><label>Fecha del gasto<input type="date" id="amrGastoFecha"></label><label>Categoría<select id="amrGastoCategoria">'+opts(categoriasGastoAMR,"Seleccionar categoría")+'</select></label><label>Importe (€)<input type="text" inputmode="decimal" id="amrGastoImporte" placeholder="0,00" maxlength="11"></label></div><div class="amr-centro-filtros"><label>Concepto<input id="amrGastoConcepto" maxlength="200" placeholder="Ej. Alquiler diciembre" autocomplete="off"></label><label>Proveedor (opcional)<input id="amrGastoProveedor" maxlength="120" autocomplete="off"></label><label>N.º justificante (opcional)<input id="amrGastoReferencia" maxlength="100" autocomplete="off"></label></div><div class="amr-centro-filtros"><label>Estado<select id="amrGastoEstado"><option value="pendiente">Pendiente de pago</option><option value="pagado">Pagado</option></select></label></div><div class="amr-centro-filtros" id="amrGastoPagoCampos" hidden><label>Fecha de pago<input id="amrGastoFechaPago" type="date"></label><label>Forma de pago<select id="amrGastoMetodo">'+opts(metodosGastoAMR,"Seleccionar forma de pago")+'</select></label></div><div class="amr-pendientes-actions"><button type="button" class="btn" id="amrGastoGuardar">Guardar gasto</button><button type="button" class="btn light" id="amrGastoNuevo">Nuevo / limpiar</button></div><p id="amrGastoFormAviso" role="status" aria-live="polite"></p></div><div class="card amr-centro-mutua"><h2>Balance trimestral y anual</h2><div class="amr-monthly-controls"><label>Periodo<select id="amrBalanceTipo"><option value="trimestre">Trimestral</option><option value="anual">Anual</option></select></label><label>Año<input id="amrBalanceAnio" type="number" min="1900" step="1" inputmode="numeric"></label><label id="amrBalanceTrimestreBox">Trimestre<select id="amrBalanceTrimestre"><option value="1">1º · Ene–Mar</option><option value="2">2º · Abr–Jun</option><option value="3">3º · Jul–Sep</option><option value="4">4º · Oct–Dic</option></select></label></div><div class="amr-pendientes-actions"><button type="button" class="btn" id="amrBalanceConsultar">Consultar balance</button><button type="button" class="btn light" id="amrBalancePDF" disabled>Descargar PDF</button><button type="button" class="btn light" id="amrBalanceCSV" disabled>Exportar CSV (Excel)</button></div><p id="amrBalanceAviso" role="status" aria-live="polite"></p><div id="amrBalanceVista"></div></div><div class="card amr-centro-mutua"><div class="amr-monthly-controls"><label>Mes<input id="amrGastoMes" type="month"></label><button type="button" class="btn light" id="amrGastoActualizar">Actualizar</button><button type="button" class="btn" id="amrGastoPDF" disabled>Descargar PDF</button><button type="button" class="btn light" id="amrGastoCSV" disabled>Exportar CSV (Excel)</button></div><div class="amr-centro-filtros"><label>Buscar gasto<input id="amrGastoBuscar" type="search" placeholder="Concepto, proveedor o justificante" autocomplete="off"></label><label>Categoría<select id="amrGastoFiltroCategoria"><option value="todos">Todas</option>'+categoriasGastoAMR.map(([k,n])=>'<option value="'+k+'">'+escapeFactura(n)+'</option>').join("")+'</select></label><label>Estado<select id="amrGastoFiltro"><option value="todos">Todos</option><option value="pagado">Pagados</option><option value="pendiente">Pendientes</option><option value="anulado">Anulados</option></select></label></div><p id="amrGastoAviso" role="status" aria-live="polite"></p><div id="amrGastoVista"></div></div>';
   dash.after(sec);
   gastoElAMR("Mes").value=hoyCierreAMR().slice(0,7);gastoElAMR("Mes").max=hoyCierreAMR().slice(0,7);gastoElAMR("Filtro").value="todos";gastoElAMR("FiltroCategoria").value="todos";
   formularioGastoNuevoAMR();
@@ -2603,7 +2650,9 @@ function initGastosAMR(){
   gastoElAMR("Nuevo").onclick=()=>{if(!escribiendoGastoAMR&&(!hayBorradorGastoAMR()||confirm("¿Descartar los cambios de este formulario?"))){formularioGastoNuevoAMR();gastoElAMR("FormAviso").textContent=""}};
   gastoElAMR("Actualizar").onclick=cargarGastosAMR;
   gastoElAMR("PDF").onclick=descargarBalanceGastosAMR;
-  gastoElAMR("Mes").addEventListener("change",()=>{limpiarGastosAMR();cargarGastosAMR()});
+  gastoElAMR("CSV").onclick=descargarBalanceCsvAMR;
+  iniciarBalancePeriodoAMR();
+  gastoElAMR("Mes").addEventListener("change",()=>{limpiarGastosAMR(false,false);cargarGastosAMR()});
   for(const k of ["Buscar","Filtro","FiltroCategoria"])gastoElAMR(k).addEventListener(k==="Buscar"?"input":"change",()=>{limiteGastosAMR=40;renderGastosAMR()});
  }
  const form=gastoElAMR("Form");if(form){form.hidden=!puedeEscribirGastosAMR();form.style.display=puedeEscribirGastosAMR()?"":"none"}
@@ -2617,8 +2666,8 @@ function abrirGastosAMR(){if(!puedeGastosAMR())return;showSection("gastosSec",do
 async function cargarGastosAMR(){
  if(!puedeGastosAMR()||cargandoGastosAMR||escribiendoGastoAMR)return;
  const epoch=accessEpoch,cid=clinicaId(),rev=++revGastosAMR,vigente=()=>vigenteGastosAMR(epoch,cid,rev);
- const estado=gastoElAMR("Aviso"),vista=gastoElAMR("Vista"),btn=gastoElAMR("Actualizar"),pdf=gastoElAMR("PDF");
- datosGastosAMR=null;cargandoGastosAMR=true;limiteGastosAMR=40;vista?.replaceChildren();if(btn)btn.disabled=true;if(pdf)pdf.disabled=true;if(estado)estado.textContent="Consultando los gastos y cobros del mes...";
+ const estado=gastoElAMR("Aviso"),vista=gastoElAMR("Vista"),btn=gastoElAMR("Actualizar"),pdf=gastoElAMR("PDF"),csv=gastoElAMR("CSV");
+ datosGastosAMR=null;cargandoGastosAMR=true;limiteGastosAMR=40;vista?.replaceChildren();if(btn)btn.disabled=true;if(pdf)pdf.disabled=true;if(csv)csv.disabled=true;if(estado)estado.textContent="Consultando los gastos y cobros del mes...";
  try{
   const mes=gastoElAMR("Mes")?.value||"",l=limitesMesAMR(mes);if(mes>hoyCierreAMR().slice(0,7))throw Error("Selecciona un mes no posterior al actual.");
   const [emitidos,pagados,resumen]=await Promise.all([
@@ -2627,7 +2676,7 @@ async function cargarGastosAMR(){
    consultarResumenAMR(mes,epoch,cid)
   ]);
   if(!vigente())return;datosGastosAMR=prepararBalanceGastosAMR(mes,emitidos,pagados,resumen);renderGastosAMR();
-  if(pdf)pdf.disabled=false;if(estado)estado.textContent="Actualizado: "+resumen.generado+".";
+  if(pdf)pdf.disabled=false;if(csv)csv.disabled=false;if(estado)estado.textContent="Actualizado: "+resumen.generado+".";
  }catch(e){if(vigente()&&estado)estado.textContent="No se pudo consultar el mes: "+(e.message||"error de conexión")}
  finally{if(vigente()){cargandoGastosAMR=false;if(btn)btn.disabled=false}}
 }
@@ -2683,7 +2732,7 @@ async function guardarGastoAMR(){
  if(!edit&&!draftGastoAMR){try{draftGastoAMR=crypto.randomUUID()}catch{if(estado)estado.textContent="Abre la aplicación desde una conexión HTTPS actualizada.";return}}
  const id=edit?.id||draftGastoAMR;
  const vigente=()=>epoch===accessEpoch&&String(clinicaActiva?.id)===String(cid)&&puedeEscribirGastosAMR();
- escribiendoGastoAMR=true;bloqueoFormularioGastoAMR(true);renderGastosAMR();if(estado)estado.textContent="Guardando en la nube...";
+ escribiendoGastoAMR=true;limpiarBalancePeriodoAMR();bloqueoFormularioGastoAMR(true);renderGastosAMR();if(estado)estado.textContent="Guardando en la nube...";
  let guardado=false;
  try{
   let result;
@@ -2707,7 +2756,7 @@ async function anularGastoAMR(g){
  if(!puedeEscribirGastosAMR()||escribiendoGastoAMR||cargandoGastosAMR||!datosGastosAMR?.filas.includes(g)||g.anulado)return;
  if(!confirm("¿Anular el gasto «"+g.concepto+"» de "+eurosResumenAMR(Number(g.importe_centimos))+"? Dejará de sumar en los balances, pero conservarás el registro."))return;
  const epoch=accessEpoch,cid=clinicaId(),vigente=()=>epoch===accessEpoch&&String(clinicaActiva?.id)===String(cid)&&puedeEscribirGastosAMR();
- escribiendoGastoAMR=true;bloqueoFormularioGastoAMR(true);renderGastosAMR();let ok=false;
+ escribiendoGastoAMR=true;limpiarBalancePeriodoAMR();bloqueoFormularioGastoAMR(true);renderGastosAMR();let ok=false;
  const estado=gastoElAMR("FormAviso");
  try{
   const r=await sb.from("gastos_clinica").update({anulado:true}).eq("id",g.id).eq("clinica_id",cid).eq("revision",g.revision).eq("anulado",false).select(colsGastoAMR).single();
@@ -2724,4 +2773,590 @@ function descargarBalanceGastosAMR(){
   const link=document.createElement("a");link.href=url;link.download="AMR-balance-gastos-"+r.mes+".pdf";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
   gastoElAMR("Aviso").textContent="PDF generado. Revisa las descargas.";
  }catch(e){gastoElAMR("Aviso").textContent="No se pudo generar el PDF."}
+}
+
+/* Exportación agregada para gestoría (CSV UTF-8, separador ; y coma decimal).
+   Se usa el mismo balance consultado que el PDF, sin campos libres ni datos de pacientes. */
+function balanceCsvAMR(r){
+ const l=r.periodo||limitesMesAMR(r.mes),rows=[[r.periodo?"PERIODO":"MES","BLOQUE","FECHA","CONCEPTO","CANTIDAD","IMPORTE EUR"]];
+ const importe=n=>{
+  if(!Number.isSafeInteger(n))throw Error("Importe inválido en el balance.");
+  const a=Math.abs(n);
+  return (n<0?"-":"")+Math.floor(a/100)+","+String(a%100).padStart(2,"0");
+ };
+ const add=(bloque,fecha,concepto,n=null,centimos=null)=>{
+  if(n!==null&&(!Number.isSafeInteger(n)||n<0))throw Error("Cantidad inválida en el balance.");
+  rows.push([r.periodo?l.clave:l.mes,bloque,fecha,concepto,n===null?"":String(n),centimos===null?"":importe(centimos)]);
+ };
+ const rr=r.resumen,t=r.total;
+ add("RESUMEN","","Cobros registrados por fecha de pago",null,rr.totalCobrado);
+ add("RESUMEN","","Gastos pagados por fecha de pago",null,t.pagado);
+ add("RESUMEN","","Balance de tesorería registrado",null,r.balance);
+ add("RESUMEN","","Gastos registrados por fecha del gasto",null,t.registrado);
+ add("RESUMEN","",r.periodo?"Gastos del periodo pendientes":"Gastos del mes pendientes",null,t.pendiente);
+ if(r.periodo){
+   for(const m of r.meses){
+    add("EVOLUCIÓN MENSUAL",m.mes,"Cobros registrados",null,m.cobros);add("EVOLUCIÓN MENSUAL",m.mes,"Gastos pagados",null,m.gastos);add("EVOLUCIÓN MENSUAL",m.mes,"Balance",null,m.balance);add("EVOLUCIÓN MENSUAL",m.mes,"Sesiones pendientes de cobro",m.pendientes,m.pendienteCobro);add("EVOLUCIÓN MENSUAL",m.mes,"Gastos pendientes de pago",null,m.pendienteGasto);add("EVOLUCIÓN MENSUAL",m.mes,"Sesiones realizadas",m.realizadas);
+   }
+   add("NOTAS",l.inicio,"Inicio del periodo (inclusive)");add("NOTAS",l.fin,"Fin de consulta (exclusivo)");
+   add("NOTAS","","Pendientes: estado actual de las citas y gastos del periodo, no saldo histórico ni deuda total. Sesiones Fraternidad pendientes por valor bruto.");
+ }
+ for(const [k,n] of [["confirmadas","Confirmadas sin realizar"],["pendientesConfirmar","Pendientes de confirmación"],["realizadas","Realizadas"],["pagadas","Realizadas pagadas"],["pendientes","Realizadas pendientes de pago"],["sinVerificar","Realizadas sin estado de pago verificado"],["canceladas","Canceladas"],["otros","Otros estados"]])add("ACTIVIDAD POR FECHA DE CITA","",n,rr.grupos[k].n,rr.grupos[k].centimos);
+ for(const [k,n] of metodosResumenAMR)add("COBROS POR MÉTODO","",n,rr.metodos[k].n,rr.metodos[k].centimos);
+ const fm=rr.facturasMutua;
+ add("FRATERNIDAD","","Facturas cobradas: importe bruto",fm.n,fm.bruto);
+ add("FRATERNIDAD","","Retención IRPF de facturas cobradas",null,fm.irpf);
+ add("FRATERNIDAD","","Importe líquido (ya incluido en cobros)",null,fm.liquido);
+ add("SOFTPAY","","Comisión estimada (no restada del balance)",null,rr.tarjeta.comision);
+ for(const [k,n] of categoriasGastoAMR){
+  const g=r.grupos[k];
+  add("GASTOS REGISTRADOS POR CATEGORÍA","",n,g.n,g.registrado);
+  add("GASTOS PAGADOS POR CATEGORÍA","",n,null,g.pagado);
+  add("GASTOS PENDIENTES POR CATEGORÍA","",n,null,g.pendiente);
+ }
+ for(const [fecha,metodos] of r.periodo?[]:rr.dias){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(fecha)||fecha<l.inicio||fecha>=l.fin)throw Error("Fecha inválida en el balance.");
+  for(const [k,n] of metodosResumenAMR)if(metodos[k]!==0)add("COBROS DIARIOS",fecha,n,null,metodos[k]);
+ }
+ add("REVISIÓN","","Gastos anulados",t.anulados);
+ add("REVISIÓN","","Gastos con incidencias",t.incidencias);
+ for(const [k,n] of [["sinPrecio","Sesiones sin precio"],["sinFechaPago","Sesiones sin fecha de pago"],["sinImporteCobro","Cobros sin importe"],["sinImporteMutua","Facturas mutua con importes incoherentes"]])add("REVISIÓN","",n,rr.incidencias[k]);
+ add("NOTAS","","Los bloques son desgloses del mismo resumen: no sumar todos entre sí.");
+ add("NOTAS","","El balance refleja tesorería registrada, no beneficio fiscal.");
+ add("NOTAS","","Los gastos y cobros pagados se asignan por fecha de pago; los gastos pendientes por fecha del gasto.");
+ add("NOTAS","","No incluye movimientos no registrados; revisar incidencias antes de utilizarlo.");
+ return "\uFEFF"+rows.map(row=>row.map((v,i)=>i>=4?v:'"'+String(v).replace(/"/g,'""')+'"').join(";")).join("\r\n")+"\r\n";
+}
+function descargarBalanceCsvAMR(){
+ if(!puedeGastosAMR()||!datosGastosAMR||cargandoGastosAMR||escribiendoGastoAMR||datosGastosAMR.mes!==gastoElAMR("Mes")?.value)return;
+ const aviso=gastoElAMR("Aviso");
+ try{
+  const r=datosGastosAMR,csv=balanceCsvAMR(r),url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));
+  const link=document.createElement("a");link.href=url;link.download="AMR-balance-"+r.mes+".csv";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
+  if(aviso)aviso.textContent="CSV del mes completo generado. Revisa las descargas.";
+ }catch(e){if(aviso)aviso.textContent="No se pudo generar el CSV. Comprueba los importes y actualiza el mes."}
+}
+
+/* ===== Balance de tesorería trimestral y anual (solo lectura agregada) ===== */
+let balancePeriodoAMR=null,revBalancePeriodoAMR=0,cargandoBalancePeriodoAMR=false;
+const camposBalancePeriodoAMR="id,fecha,categoria,importe_centimos,fecha_pago,anulado";
+function limitesBalancePeriodoAMR(tipo,anio,trimestre,hoy=hoyCierreAMR()){
+ const max=Number(hoy.slice(0,4)),y=Number(anio),q=Number(trimestre);
+ if(!/^[0-9]{4}$/.test(String(anio))||!Number.isInteger(y)||y<1900||y>max||y>9998)throw Error("Selecciona un año válido, no posterior al actual.");
+ if(!["trimestre","anual"].includes(tipo)||tipo==="trimestre"&&(!Number.isInteger(q)||q<1||q>4))throw Error("Selecciona un periodo válido.");
+ const primero=tipo==="anual"?1:(q-1)*3+1,cantidad=tipo==="anual"?12:3;
+ const inicio=y+"-"+String(primero).padStart(2,"0")+"-01";
+ if(inicio>hoy)throw Error("Selecciona un trimestre que ya haya comenzado.");
+ const ultimoMes=y+"-"+String(primero+cantidad-1).padStart(2,"0");
+ const finNominal=limitesMesAMR(ultimoMes).fin;
+ const d=new Date(hoy+"T12:00:00Z");d.setUTCDate(d.getUTCDate()+1);
+ const manana=d.toISOString().slice(0,10),fin=finNominal<manana?finNominal:manana;
+ const meses=Array.from({length:cantidad},(_,i)=>y+"-"+String(primero+i).padStart(2,"0")).filter(m=>m+"-01"<fin);
+ return {tipo,anio:y,trimestre:tipo==="trimestre"?q:null,clave:tipo==="anual"?String(y):y+"-T"+q,inicio,fin,finNominal,meses,parcial:fin<finNominal,titulo:tipo==="anual"?"Año "+y:q+"º trimestre de "+y,corte:fin<finNominal?hoy:null};
+}
+function calcularBalancePeriodoAMR(l,filas,clinica,generado=new Date()){
+ const {sesiones,cobros,mutua,emitidos,pagados}=filas;
+ const resumen=resumenContableAMR(l.meses[0],sesiones,cobros,mutua,clinica,generado,95,l);
+ const agregado=prepararBalanceGastosAMR(l.meses[0],emitidos,pagados,resumen,l);
+ const meses=l.meses.map(m=>{
+  const lm=limitesMesAMR(m);if(lm.fin>l.fin)lm.fin=l.fin;
+  const rr=resumenContableAMR(m,sesiones,cobros,mutua,clinica,generado,95,lm);
+  const b=prepararBalanceGastosAMR(m,emitidos,pagados,rr,lm);
+  return {mes:m,titulo:rr.titulo,cobros:rr.totalCobrado,gastos:b.total.pagado,balance:b.balance,pendienteCobro:rr.grupos.pendientes.centimos,pendienteGasto:b.total.pendiente,realizadas:rr.grupos.realizadas.n,pagadas:rr.grupos.pagadas.n,pendientes:rr.grupos.pendientes.n,comision:rr.tarjeta.comision};
+ });
+ // Keep annual estimates aligned with the sum of monthly card fee estimates (never deducted).
+ resumen.tarjeta.comision=meses.reduce((n,m)=>n+m.comision,0);
+ resumen.tarjeta.neto=resumen.tarjeta.bruto-resumen.tarjeta.comision;
+ resumen.tarjeta.totalTrasComision=resumen.totalCobrado-resumen.tarjeta.comision;
+ // Retain only aggregates. Detailed expenses, appointment IDs and invoice IDs are not held in the UI cache.
+ const {filas:detalle,...b}=agregado;
+ return {...b,periodo:l,meses};
+}
+async function consultarBalancePeriodoAMR(l,epoch,cid){
+ const cols="id,fecha,estado,precio,estado_pago,metodo_pago,fecha_pago,tratamiento_mutua_id";
+ const rango=k=>[["gte",k,l.inicio],["lt",k,l.fin]];
+ const [sesiones,cobros,mutua,emitidos,pagados]=await Promise.all([
+  filasResumenAMR("citas",cols,rango("fecha"),epoch,cid),
+  filasResumenAMR("citas",cols,[["eq","estado_pago","pagado"],["eq","estado","Realizada"],["is","tratamiento_mutua_id",null],...rango("fecha_pago")],epoch,cid),
+  filasResumenAMR("facturas","id,tratamiento_mutua_id,estado_cobro,fecha_cobro,total,retencion_irpf,total_liquido",[["eq","estado_cobro","pagada"],...rango("fecha_cobro")],epoch,cid),
+  filasResumenAMR("gastos_clinica",camposBalancePeriodoAMR,rango("fecha"),epoch,cid),
+  filasResumenAMR("gastos_clinica",camposBalancePeriodoAMR,[["eq","anulado",false],...rango("fecha_pago")],epoch,cid)
+ ]);
+ if(epoch!==accessEpoch||!puedeGastosAMR()||clinicaId()!==cid)throw Error("La sesión de clínica ha cambiado.");
+ return calcularBalancePeriodoAMR(l,{sesiones,cobros,mutua,emitidos,pagados},clinicaActiva?.nombre);
+}
+function periodoElAMR(k){return document.getElementById("amrBalance"+k)}
+function limpiarBalancePeriodoAMR(){
+ revBalancePeriodoAMR++;balancePeriodoAMR=null;cargandoBalancePeriodoAMR=false;
+ periodoElAMR("Vista")?.replaceChildren();
+ const estado=periodoElAMR("Aviso");if(estado)estado.textContent="Selecciona el periodo y pulsa Consultar balance.";
+ for(const k of ["PDF","CSV"])if(periodoElAMR(k))periodoElAMR(k).disabled=true;
+ const b=periodoElAMR("Consultar");if(b)b.disabled=escribiendoGastoAMR;
+}
+function periodoSeleccionAMR(){return limitesBalancePeriodoAMR(periodoElAMR("Tipo")?.value,periodoElAMR("Anio")?.value,periodoElAMR("Trimestre")?.value)}
+function cambiarBalancePeriodoAMR(){
+ const anual=periodoElAMR("Tipo")?.value==="anual";
+ const caja=periodoElAMR("TrimestreBox"),trimestre=periodoElAMR("Trimestre");
+ if(caja){caja.hidden=anual;caja.style.display=anual?"none":""}if(trimestre)trimestre.disabled=anual;
+ limpiarBalancePeriodoAMR();
+}
+function iniciarBalancePeriodoAMR(){
+ const hoy=hoyCierreAMR(),anio=periodoElAMR("Anio");
+ if(!anio)return;
+ anio.value=hoy.slice(0,4);anio.max=hoy.slice(0,4);periodoElAMR("Tipo").value="trimestre";periodoElAMR("Trimestre").value=String(Math.ceil(Number(hoy.slice(5,7))/3));
+ for(const k of ["Tipo","Anio","Trimestre"])periodoElAMR(k).addEventListener("change",cambiarBalancePeriodoAMR);
+ periodoElAMR("Consultar").onclick=cargarBalancePeriodoAMR;
+ periodoElAMR("PDF").onclick=()=>descargarBalancePeriodoAMR("pdf");
+ periodoElAMR("CSV").onclick=()=>descargarBalancePeriodoAMR("csv");
+ cambiarBalancePeriodoAMR();
+}
+function vistaBalancePeriodoAMR(b){
+ const r=b.resumen,t=b.total,g=r.grupos,f=r.facturasMutua,l=b.periodo,fmt=eurosResumenAMR;
+ const kpis=[["Cobros registrados",r.totalCobrado],["Gastos pagados",t.pagado],["Balance de tesorería",b.balance],["Sesiones pendientes de cobro",g.pendientes.centimos],["Gastos pendientes de pago",t.pendiente]];
+ const meses=b.meses.map(m=>[m.titulo,fmt(m.cobros),fmt(m.gastos),fmt(m.balance),fmt(m.pendienteCobro),fmt(m.pendienteGasto)]);
+ meses.push(["TOTAL",fmt(r.totalCobrado),fmt(t.pagado),fmt(b.balance),fmt(g.pendientes.centimos),fmt(t.pendiente)]);
+ const metodos=metodosResumenAMR.map(([k,n])=>[n,r.metodos[k].n,fmt(r.metodos[k].centimos)]);
+ const categorias=categoriasGastoAMR.map(([k,n])=>[n,fmt(b.grupos[k].registrado),fmt(b.grupos[k].pagado),fmt(b.grupos[k].pendiente)]);
+ categorias.push(["TOTAL",fmt(t.registrado),fmt(t.pagado),fmt(t.pendiente)]);
+ const incidencias=t.incidencias+Object.values(r.incidencias).reduce((a,v)=>a+v,0);
+ return '<h3>'+escapeFactura(l.titulo)+(l.parcial?' · hasta '+escapeFactura(fechaFactura(l.corte)):'')+'</h3><div class="amr-report-kpis">'+kpis.map(([n,v])=>'<div><small>'+n+'</small><b>'+fmt(v)+'</b></div>').join("")+'</div><h3>Evolución por meses</h3>'+tablaCierreAMR(["Mes","Cobros","Gastos pagados","Balance","Sesiones pendientes","Gastos pendientes"],meses)+'<h3>Actividad y cobros</h3>'+tablaCierreAMR(["Estado de sesión","Citas","Valor"],[["Confirmadas (programadas)",g.confirmadas.n,"—"],["Realizadas",g.realizadas.n,fmt(g.realizadas.centimos)],["Realizadas pagadas",g.pagadas.n,fmt(g.pagadas.centimos)],["Realizadas pendientes de pago",g.pendientes.n,fmt(g.pendientes.centimos)],["Realizadas sin verificar",g.sinVerificar.n,fmt(g.sinVerificar.centimos)]])+tablaCierreAMR(["Método de cobro","Registros","Importe"],metodos)+'<p>Fraternidad: '+f.n+' facturas cobradas · Bruto '+fmt(f.bruto)+' · IRPF '+fmt(f.irpf)+' · Líquido '+fmt(f.liquido)+'.</p><p>Comisión estimada Softpay (0,95 %): '+fmt(r.tarjeta.comision)+'; no se resta automáticamente.</p><h3>Gastos por categoría</h3>'+tablaCierreAMR(["Categoría","Registrados","Pagados","Pendientes"],categorias)+'<p class="amr-report-note">Cobros y gastos pagados: por fecha de pago. Fraternidad: por líquido de factura, sin duplicar sesiones. Pendientes: según la fecha de la cita o del gasto y su estado actual, no saldo histórico ni deuda total de la clínica. El valor pendiente de sesiones Fraternidad es bruto. Los anulados no suman. Balance de tesorería registrado; no es beneficio fiscal ni sustituye la contabilidad oficial.</p>'+(incidencias?'<p role="alert" class="amr-report-warning">Hay '+incidencias+' incidencias de datos. Revisa los informes mensuales antes de utilizar este balance.</p>':'');
+}
+async function cargarBalancePeriodoAMR(){
+ if(!puedeGastosAMR()||escribiendoGastoAMR||cargandoBalancePeriodoAMR)return;
+ limpiarBalancePeriodoAMR();
+ const epoch=accessEpoch,cid=clinicaId(),rev=revBalancePeriodoAMR,estado=periodoElAMR("Aviso"),btn=periodoElAMR("Consultar");
+ const vigente=()=>epoch===accessEpoch&&clinicaActiva?.id===cid&&rev===revBalancePeriodoAMR&&puedeGastosAMR();
+ cargandoBalancePeriodoAMR=true;if(btn)btn.disabled=true;if(estado)estado.textContent="Consultando los registros del periodo…";
+ try{
+  const l=periodoSeleccionAMR(),b=await consultarBalancePeriodoAMR(l,epoch,cid);
+  if(!vigente())return;
+  const actual=periodoSeleccionAMR();if(actual.clave!==l.clave||actual.fin!==l.fin){limpiarBalancePeriodoAMR();return}
+  const vista=periodoElAMR("Vista");if(vista)vista.innerHTML=vistaBalancePeriodoAMR(b);
+  balancePeriodoAMR=b;
+  for(const k of ["PDF","CSV"])if(periodoElAMR(k))periodoElAMR(k).disabled=false;
+  if(estado)estado.textContent="Actualizado: "+b.resumen.generado+".";
+ }catch(e){if(vigente()&&estado)estado.textContent="No se pudo consultar el balance: "+(e.message||"error de conexión")}
+ finally{if(vigente()){cargandoBalancePeriodoAMR=false;if(btn)btn.disabled=false}}
+}
+function descargarBalancePeriodoAMR(tipo){
+ if(!puedeGastosAMR()||escribiendoGastoAMR||cargandoBalancePeriodoAMR||!balancePeriodoAMR||!["pdf","csv"].includes(tipo))return;
+ const aviso=periodoElAMR("Aviso");
+ try{
+  const b=balancePeriodoAMR,l=periodoSeleccionAMR();
+  if(l.clave!==b.periodo.clave||l.fin!==b.periodo.fin){limpiarBalancePeriodoAMR();return}
+  const pdf=tipo==="pdf",data=pdf?pdfResumenMensualAMR(b.resumen,null,b):balanceCsvAMR(b);
+  const url=URL.createObjectURL(new Blob([data],{type:pdf?"application/pdf":"text/csv;charset=utf-8"}));
+  const link=document.createElement("a");link.href=url;link.download="AMR-balance-"+l.clave+"."+tipo;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
+  if(aviso)aviso.textContent=(pdf?"PDF":"CSV")+" del periodo generado. Revisa las descargas.";
+ }catch(e){if(aviso)aviso.textContent="No se pudo exportar. Actualiza el balance y revisa los importes."}
+}
+
+/* ===== Anamnesis clínica y pruebas complementarias privadas ===== */
+const colsAnamnesisAMR="clinica_id,paciente_id,fecha_nacimiento,antecedentes,actividad_deportiva,pruebas_complementarias,revision";
+const bucketPruebasAMR="amr-pruebas-paciente",maxPruebaAMR=6*1024*1024;
+const tiposPruebaAMR={rm:"Resonancia magnética",radiografia:"Radiografía",ecografia:"Ecografía",informe:"Informe clínico",otra:"Otra prueba"};
+const formatosPruebaAMR={"image/jpeg":"jpg","image/png":"png","image/webp":"webp","application/pdf":"pdf"};
+const patronPruebaAMR=/^(rm|radiografia|ecografia|informe|otra)-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.(jpg|png|webp|pdf)$/;
+let fichaAnamnesisAMR=null,previewPruebaAMR=null;
+function anamElAMR(k){return document.getElementById("amrAnam"+k)}
+function puedeAnamnesisAMR(){return !!clinicaActiva?.id&&["admin","fisio","supervisor"].includes(rolActual())&&puedeVerSeccion("pacientes")}
+function puedeEditarAnamnesisAMR(){return puedeAnamnesisAMR()&&["admin","fisio"].includes(rolActual())}
+function pacienteAnamnesisValidoAMR(id){return Number.isSafeInteger(Number(id))&&Number(id)>0&&!!paciente(id).id}
+function vigenteAnamnesisAMR(s){return !!s&&s===fichaAnamnesisAMR&&s.epoch===accessEpoch&&clinicaActiva?.id===s.cid&&puedeAnamnesisAMR()&&String(pacienteId.value)===String(s.pid)&&pacienteAnamnesisValidoAMR(s.pid)}
+function revocarPruebaAMR(){
+ const img=anamElAMR("Imagen");if(img){img.removeAttribute?.("src");img.hidden=true;img.style.display="none"}
+ if(previewPruebaAMR){URL.revokeObjectURL(previewPruebaAMR);previewPruebaAMR=null}
+}
+function estadoAnamnesisAMR(k,texto){const el=anamElAMR(k);if(el)el.textContent=texto}
+function limpiarAnamnesisAMR(eliminar=false){
+ fichaAnamnesisAMR=null;revocarPruebaAMR();
+ for(const k of ["Nacimiento","Antecedentes","Deporte","Pruebas","Archivo"])if(anamElAMR(k))anamElAMR(k).value="";
+ estadoAnamnesisAMR("Edad","");estadoAnamnesisAMR("Aviso","Guarda primero el paciente y abre su ficha.");estadoAnamnesisAMR("ArchivoAviso","");
+ anamElAMR("Lista")?.replaceChildren?.();
+ const panel=anamElAMR("Panel");if(panel){panel.open=false;panel.hidden=true;if(eliminar)panel.remove?.()}
+}
+function initAnamnesisAMR(){
+ if(!puedeAnamnesisAMR()){if(anamElAMR("Panel"))limpiarAnamnesisAMR(true);return}
+ const field=document.getElementById("pacienteId"),card=field?.closest?.(".card")||field?.parentElement;
+ if(!card?.append||anamElAMR("Panel"))return;
+ const panel=document.createElement("details");panel.id="amrAnamPanel";panel.className="amr-centro-mutua";panel.hidden=true;panel.style.cssText="margin:16px 0;padding:16px;border:1px solid #8da99e;border-radius:14px;min-width:0";
+ panel.innerHTML='<summary style="cursor:pointer;font-weight:700">Anamnesis y pruebas complementarias</summary><p class="amr-report-note">Datos clínicos de esta ficha. Se guardan de forma independiente de los datos administrativos.</p><div class="amr-centro-filtros"><label>Fecha de nacimiento<input type="date" id="amrAnamNacimiento" min="1900-01-01"></label><p id="amrAnamEdad" role="status" aria-live="polite"></p></div><label>Enfermedades y patologías previas<textarea id="amrAnamAntecedentes" rows="4" maxlength="10000" placeholder="Antecedentes relevantes, intervenciones, lesiones previas…"></textarea></label><label>Actividad deportiva<textarea id="amrAnamDeporte" rows="3" maxlength="5000" placeholder="Deporte, frecuencia, intensidad o limitaciones referidas…"></textarea></label><label>Pruebas complementarias e informes<textarea id="amrAnamPruebas" rows="5" maxlength="12000" placeholder="Fecha, tipo de prueba y resultado del informe (RM, ecografía, radiografía…)"></textarea></label><div class="amr-pendientes-actions"><button class="btn" type="button" id="amrAnamGuardar">Guardar anamnesis</button><button class="btn light" type="button" id="amrAnamActualizar">Actualizar ficha</button></div><p role="status" aria-live="polite" id="amrAnamAviso"></p><h3>Fotografías e informes adjuntos</h3><div id="amrAnamSubida"><label>Tipo de prueba<select id="amrAnamTipo"><option value="rm">Resonancia magnética</option><option value="radiografia">Radiografía</option><option value="ecografia">Ecografía</option><option value="informe">Informe clínico</option><option value="otra">Otra prueba</option></select></label><label>Seleccionar foto o PDF<input type="file" id="amrAnamArchivo" accept="image/jpeg,image/png,image/webp,application/pdf"></label><p class="amr-report-note">JPG, PNG, WebP o PDF · máximo 6 MB por archivo. Comprueba que corresponde a este paciente antes de adjuntarlo.</p><button class="btn" type="button" id="amrAnamSubir">Adjuntar archivo</button></div><p role="status" aria-live="polite" id="amrAnamArchivoAviso"></p><div id="amrAnamLista" class="amr-pendientes-list"></div><img id="amrAnamImagen" alt="Vista de la prueba complementaria" hidden style="max-width:100%;height:auto;max-height:70vh;object-fit:contain;display:none;margin:12px auto" loading="lazy">';
+ card.append(panel);
+ anamElAMR("Guardar").onclick=guardarAnamnesisAMR;
+ anamElAMR("Actualizar").onclick=()=>{const s=fichaAnamnesisAMR;if(vigenteAnamnesisAMR(s)&&puedeCambiarAnamnesisAMR())abrirAnamnesisAMR(s.pid)};
+ anamElAMR("Nacimiento").addEventListener("input",actualizarEdadAnamnesisAMR);
+ anamElAMR("Subir").onclick=subirPruebaAMR;
+}
+function edadAnamnesisAMR(iso,hoy=hoyCierreAMR()){
+ if(!iso)return null;
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(iso)||iso<"1900-01-01"||iso>hoy)throw Error("La fecha de nacimiento debe ser válida y no futura.");
+ const d=new Date(iso+"T12:00:00Z");
+ if(!Number.isFinite(d.getTime())||d.toISOString().slice(0,10)!==iso)throw Error("Indica una fecha de nacimiento válida.");
+ return Number(hoy.slice(0,4))-Number(iso.slice(0,4))-(hoy.slice(5)<iso.slice(5)?1:0);
+}
+function actualizarEdadAnamnesisAMR(){
+ const el=anamElAMR("Nacimiento");if(!el)return;
+ try{const edad=edadAnamnesisAMR(el.value);estadoAnamnesisAMR("Edad",edad===null?"":"Edad: "+edad+" años")}catch(e){estadoAnamnesisAMR("Edad",e.message)}
+}
+const camposAnamnesisAMR={Nacimiento:"fecha_nacimiento",Antecedentes:"antecedentes",Deporte:"actividad_deportiva",Pruebas:"pruebas_complementarias"};
+function valoresAnamnesisAMR(){
+ const d=Object.fromEntries(Object.entries(camposAnamnesisAMR).map(([k,col])=>[col,anamElAMR(k)?.value||""]));
+ d.fecha_nacimiento=d.fecha_nacimiento||null;return d;
+}
+function validarAnamnesisAMR(d){
+ edadAnamnesisAMR(d.fecha_nacimiento);
+ if(d.antecedentes.length>10000||d.actividad_deportiva.length>5000||d.pruebas_complementarias.length>12000)throw Error("Uno de los campos supera su longitud máxima.");
+ return d;
+}
+function igualesAnamnesisAMR(a,b){return !!a&&!!b&&Object.values(camposAnamnesisAMR).every(k=>(a[k]??"")===(b[k]??""))}
+function puedeCambiarAnamnesisAMR(){
+ const s=fichaAnamnesisAMR;if(!vigenteAnamnesisAMR(s))return true;
+ if(s.guardando||s.subiendo){alert("Espera a que termine el guardado o la subida de archivo.");return false}
+ if(s.cargada&&!igualesAnamnesisAMR(s.base,valoresAnamnesisAMR())||anamElAMR("Archivo")?.files?.length)
+  return confirm("Hay cambios de anamnesis o un archivo sin adjuntar. ¿Descartarlos y cambiar de ficha?");
+ return true;
+}
+function controlesAnamnesisAMR(s){
+ if(!vigenteAnamnesisAMR(s))return;
+ const editar=puedeEditarAnamnesisAMR(),bloqueado=s.guardando||s.subiendo;
+ for(const k of Object.keys(camposAnamnesisAMR))if(anamElAMR(k))anamElAMR(k).disabled=!editar||!s.cargada||bloqueado;
+ const guardar=anamElAMR("Guardar");if(guardar){guardar.hidden=!editar;guardar.disabled=!editar||!s.cargada||bloqueado}
+ const actualizar=anamElAMR("Actualizar");if(actualizar)actualizar.disabled=bloqueado;
+ const subir=anamElAMR("Subida");if(subir){subir.hidden=!editar;subir.style.display=editar?"":"none"}
+ for(const k of ["Tipo","Archivo","Subir"])if(anamElAMR(k))anamElAMR(k).disabled=!editar||bloqueado||!s.archivosCargados;
+}
+async function abrirAnamnesisAMR(id){
+ limpiarAnamnesisAMR();
+ if(!puedeAnamnesisAMR()||!pacienteAnamnesisValidoAMR(id))return;
+ initAnamnesisAMR();const panel=anamElAMR("Panel");if(!panel)return;
+ const s={cid:clinicaId(),pid:Number(id),epoch:accessEpoch,cargada:false,revision:null,base:null,guardando:false,subiendo:false,archivosCargados:false,archivos:[],borradorArchivo:null,revArchivo:0};
+ fichaAnamnesisAMR=s;panel.hidden=false;panel.open=true;
+ const fecha=anamElAMR("Nacimiento");if(fecha)fecha.max=hoyCierreAMR();
+ controlesAnamnesisAMR(s);estadoAnamnesisAMR("Aviso","Consultando anamnesis…");
+ const load=async()=>{
+  try{
+   const r=await sb.from("anamnesis_paciente").select(colsAnamnesisAMR).eq("clinica_id",s.cid).eq("paciente_id",s.pid).maybeSingle();
+   if(!vigenteAnamnesisAMR(s))return;if(r.error)throw r.error;
+   const fila=r.data;
+   if(fila&&(String(fila.clinica_id)!==String(s.cid)||String(fila.paciente_id)!==String(s.pid)||!Number.isSafeInteger(Number(fila.revision))||Number(fila.revision)<1))throw Error("Ficha no confirmada.");
+   s.base=Object.fromEntries(Object.values(camposAnamnesisAMR).map(k=>[k,fila?.[k]??(k==="fecha_nacimiento"?null:"")]));
+   s.revision=fila?Number(fila.revision):null;s.cargada=true;
+   for(const [k,col] of Object.entries(camposAnamnesisAMR))anamElAMR(k).value=s.base[col]||"";
+   actualizarEdadAnamnesisAMR();estadoAnamnesisAMR("Aviso",fila?"Anamnesis guardada.":"Sin anamnesis registrada.");
+  }catch(e){if(vigenteAnamnesisAMR(s))estadoAnamnesisAMR("Aviso","No se pudo consultar la anamnesis. Pulsa Actualizar ficha antes de editar.")}
+  finally{controlesAnamnesisAMR(s)}
+ };
+ await Promise.all([load(),cargarPruebasAMR(s)]);
+}
+async function guardarAnamnesisAMR(){
+ const s=fichaAnamnesisAMR;if(!vigenteAnamnesisAMR(s)||!puedeEditarAnamnesisAMR()||!s.cargada||s.guardando||s.subiendo)return;
+ let data;try{data=validarAnamnesisAMR(valoresAnamnesisAMR())}catch(e){estadoAnamnesisAMR("Aviso",e.message);return}
+ s.guardando=true;controlesAnamnesisAMR(s);estadoAnamnesisAMR("Aviso","Guardando anamnesis…");
+ try{
+  const q=s.revision===null?sb.from("anamnesis_paciente").insert({...data,clinica_id:s.cid,paciente_id:s.pid}):sb.from("anamnesis_paciente").update(data).eq("clinica_id",s.cid).eq("paciente_id",s.pid).eq("revision",s.revision);
+  const r=await q.select(colsAnamnesisAMR).single();
+  if(!vigenteAnamnesisAMR(s))return;
+  if(r.error||!r.data||String(r.data.clinica_id)!==String(s.cid)||String(r.data.paciente_id)!==String(s.pid)||!igualesAnamnesisAMR(r.data,data)||Number(r.data.revision)!==(s.revision===null?1:s.revision+1))throw Error("No se confirmó la anamnesis. Conserva el borrador y revisa la ficha antes de reintentar; puede haber cambiado desde otro dispositivo.");
+  s.base=data;s.revision=Number(r.data.revision);
+  estadoAnamnesisAMR("Aviso","Anamnesis guardada correctamente.");
+ }catch(e){if(vigenteAnamnesisAMR(s))estadoAnamnesisAMR("Aviso","No se pudo confirmar el guardado. Conserva el borrador y revisa la ficha antes de reintentar.")}
+ finally{if(vigenteAnamnesisAMR(s)){s.guardando=false;controlesAnamnesisAMR(s)}}
+}
+function carpetaPruebaAMR(s){return String(s.cid)+"/"+String(s.pid)}
+function nombrePruebaAMR(nombre){const m=String(nombre).match(patronPruebaAMR);return m?{tipo:m[1],ext:m[2],mime:Object.keys(formatosPruebaAMR).find(k=>formatosPruebaAMR[k]===m[2])}:null}
+async function cargarPruebasAMR(s,informar=true){
+ if(!vigenteAnamnesisAMR(s))return false;
+ const rev=++s.revArchivo;s.archivosCargados=false;controlesAnamnesisAMR(s);
+ if(informar)estadoAnamnesisAMR("ArchivoAviso","Consultando archivos privados…");
+ try{
+  const archivos=[];let offset=0;
+  for(;;){
+   const r=await sb.storage.from(bucketPruebasAMR).list(carpetaPruebaAMR(s),{limit:100,offset,sortBy:{column:"name",order:"asc"}});
+   if(!vigenteAnamnesisAMR(s)||rev!==s.revArchivo)return false;if(r.error)throw r.error;
+   const lote=r.data||[];
+   archivos.push(...lote.filter(x=>x.id&&nombrePruebaAMR(x.name)));
+   if(lote.length<100)break;offset+=lote.length;
+  }
+  s.archivos=[...new Map(archivos.map(x=>[x.name,x])).values()].sort((a,b)=>String(b.created_at||"").localeCompare(String(a.created_at||""))||a.name.localeCompare(b.name));s.archivosCargados=true;
+  renderPruebasAMR(s);
+  if(informar)estadoAnamnesisAMR("ArchivoAviso",s.archivos.length?s.archivos.length+" archivo(s) adjunto(s).":"Sin archivos adjuntos.");
+  return true;
+ }catch(e){if(vigenteAnamnesisAMR(s)&&rev===s.revArchivo){s.archivos=[];renderPruebasAMR(s);estadoAnamnesisAMR("ArchivoAviso","No se pudieron consultar los archivos. Pulsa Actualizar ficha.")}return false}
+ finally{if(vigenteAnamnesisAMR(s)&&rev===s.revArchivo)controlesAnamnesisAMR(s)}
+}
+function renderPruebasAMR(s){
+ const lista=anamElAMR("Lista");if(!lista||!vigenteAnamnesisAMR(s))return;lista.replaceChildren();
+ for(const a of s.archivos){
+  const n=nombrePruebaAMR(a.name);if(!n)continue;
+  const item=document.createElement("div");item.className="amr-pendientes-item";
+  const info=document.createElement("div");info.className="amr-pendientes-info";
+  const b=document.createElement("b");b.textContent=tiposPruebaAMR[n.tipo]+" · "+n.ext.toUpperCase();
+  const fecha=document.createElement("small");fecha.textContent=(a.created_at?String(a.created_at).slice(0,10):"Fecha sin verificar")+" · "+a.name.slice(-11,-4);
+  info.append(b,fecha);
+  const acciones=document.createElement("div");acciones.className="amr-pendientes-actions";
+  if(n.ext!=="pdf"){const ver=document.createElement("button");ver.type="button";ver.className="btn light";ver.textContent="Ver foto";ver.onclick=()=>abrirPruebaAMR(a.name,true);acciones.append(ver)}
+  const bajar=document.createElement("button");bajar.type="button";bajar.className="btn light";bajar.textContent="Descargar";bajar.onclick=()=>abrirPruebaAMR(a.name,false);acciones.append(bajar);
+  item.append(info,acciones);lista.append(item);
+ }
+}
+async function comprobarArchivoPruebaAMR(file,mime=file?.type){
+ if(!file||!formatosPruebaAMR[mime]||!Number.isFinite(file.size)||file.size<=0||file.size>maxPruebaAMR)throw Error("Selecciona JPG, PNG, WebP o PDF de hasta 6 MB.");
+ const a=new Uint8Array(await file.slice(0,12).arrayBuffer()),ascii=(ini,n)=>String.fromCharCode(...a.slice(ini,ini+n));
+ const ok=mime==="image/jpeg"?a[0]===255&&a[1]===216&&a[2]===255:mime==="image/png"?[137,80,78,71,13,10,26,10].every((v,i)=>a[i]===v):mime==="image/webp"?ascii(0,4)==="RIFF"&&ascii(8,4)==="WEBP":ascii(0,5)==="%PDF-";
+ if(!ok)throw Error("El contenido no coincide con el formato indicado.");
+ return formatosPruebaAMR[mime];
+}
+async function subirPruebaAMR(){
+ const s=fichaAnamnesisAMR;if(!vigenteAnamnesisAMR(s)||!puedeEditarAnamnesisAMR()||!s.archivosCargados||s.guardando||s.subiendo)return;
+ const field=anamElAMR("Archivo"),file=field?.files?.[0],tipo=anamElAMR("Tipo")?.value;
+ if(!Object.hasOwn(tiposPruebaAMR,tipo)){estadoAnamnesisAMR("ArchivoAviso","Selecciona el tipo de prueba.");return}
+ s.subiendo=true;controlesAnamnesisAMR(s);estadoAnamnesisAMR("ArchivoAviso","Comprobando archivo…");
+ try{
+  const ext=await comprobarArchivoPruebaAMR(file);if(!vigenteAnamnesisAMR(s))return;
+  if(!s.borradorArchivo||s.borradorArchivo.file!==file||s.borradorArchivo.tipo!==tipo)s.borradorArchivo={file,tipo,name:tipo+"-"+crypto.randomUUID()+"."+ext};
+  const name=s.borradorArchivo.name,path=carpetaPruebaAMR(s)+"/"+name;
+  estadoAnamnesisAMR("ArchivoAviso","Subiendo archivo privado…");
+  const r=await sb.storage.from(bucketPruebasAMR).upload(path,file,{contentType:file.type,cacheControl:"0",upsert:false});
+  if(!vigenteAnamnesisAMR(s))return;
+  if(r.error||r.data?.path!==path){
+   // Ambiguous response: never overwrite. Verify the same randomly assigned object before allowing a retry.
+   const ok=await cargarPruebasAMR(s,false);
+   if(!vigenteAnamnesisAMR(s))return;
+   if(!ok||!s.archivos.some(a=>a.name===name&&Number(a.metadata?.size)===file.size))throw Error("No se confirmó la subida. Comprueba el listado antes de reintentar con el mismo archivo.");
+  }
+  s.borradorArchivo=null;field.value="";
+  const ok=await cargarPruebasAMR(s,false);
+  if(vigenteAnamnesisAMR(s))estadoAnamnesisAMR("ArchivoAviso",ok?"Archivo adjuntado correctamente.":"Archivo adjuntado; actualiza la ficha para consultar el listado.");
+ }catch(e){if(vigenteAnamnesisAMR(s))estadoAnamnesisAMR("ArchivoAviso",e.message||"No se pudo confirmar la subida.")}
+ finally{if(vigenteAnamnesisAMR(s)){s.subiendo=false;controlesAnamnesisAMR(s)}}
+}
+async function abrirPruebaAMR(nombre,ver){
+ const s=fichaAnamnesisAMR,n=nombrePruebaAMR(nombre);
+ if(!vigenteAnamnesisAMR(s)||!s.archivosCargados||!n||!s.archivos.some(a=>a.name===nombre)||s.abriendo)return;
+ s.abriendo=true;revocarPruebaAMR();estadoAnamnesisAMR("ArchivoAviso","Abriendo archivo privado…");
+ try{
+  const r=await sb.storage.from(bucketPruebasAMR).download(carpetaPruebaAMR(s)+"/"+nombre);
+  if(!vigenteAnamnesisAMR(s))return;if(r.error||!r.data)throw Error("No se pudo abrir el archivo.");
+  await comprobarArchivoPruebaAMR(r.data,n.mime);if(!vigenteAnamnesisAMR(s))return;
+  const url=URL.createObjectURL(new Blob([r.data],{type:n.mime}));
+  if(ver&&n.ext!=="pdf"&&anamElAMR("Imagen")){
+   previewPruebaAMR=url;const img=anamElAMR("Imagen");img.src=url;img.hidden=false;img.style.display="block";
+   estadoAnamnesisAMR("ArchivoAviso","Foto abierta en la ficha.");
+  }else{
+   const link=document.createElement("a");link.href=url;link.download="AMR-"+nombre;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
+   estadoAnamnesisAMR("ArchivoAviso","Archivo descargado. Custodia la copia fuera de AMR.");
+  }
+ }catch(e){if(vigenteAnamnesisAMR(s))estadoAnamnesisAMR("ArchivoAviso","No se pudo abrir el archivo. Actualiza la ficha y vuelve a intentarlo.")}
+ finally{if(vigenteAnamnesisAMR(s))s.abriendo=false}
+}
+
+/* ===== Historia y documentación legal dentro de la ficha del paciente ===== */
+let fichaClinicaAMR=null;
+const camposFichaClinicaAMR=[["motivo","Motivo de consulta","histMotivo"],["exploracion","Exploración","histExploracion"],["diagnostico","Diagnóstico fisioterápico","histDiagnostico"],["objetivos","Objetivos","histObjetivos"],["ejercicios","Ejercicios y pautas","histEjercicios"]];
+const elFichaClinicaAMR=k=>document.getElementById("amrFicha"+k);
+function vigenteFichaClinicaAMR(s){
+ return !!s&&s===fichaClinicaAMR&&s.epoch===accessEpoch&&clinicaActiva?.id===s.cid&&puedeAnamnesisAMR()&&String(document.getElementById("pacienteId")?.value)===String(s.pid)&&pacienteAnamnesisValidoAMR(s.pid);
+}
+function nodoFichaClinicaAMR(tag,txt,cls){
+ const e=document.createElement(tag);if(txt!=null)e.textContent=String(txt);if(cls)e.className=cls;return e;
+}
+function botonFichaClinicaAMR(txt,fn){
+ const b=nodoFichaClinicaAMR("button",txt,"btn light");b.type="button";b.onclick=fn;return b;
+}
+function limpiarFichaClinicaAMR(eliminar=false){
+ fichaClinicaAMR=null;
+ for(const k of ["RetornoHistoria","RetornoLegal"])elFichaClinicaAMR(k)?.remove?.();
+ for(const k of ["HistoriaContenido","LegalContenido"])elFichaClinicaAMR(k)?.replaceChildren?.();
+ const panel=elFichaClinicaAMR("Clinica");
+ if(panel){panel.hidden=true;for(const k of ["Historia","Legal"]){const d=elFichaClinicaAMR(k);if(d)d.open=false}if(eliminar)panel.remove?.()}
+}
+function initFichaClinicaAMR(){
+ if(!puedeAnamnesisAMR()){if(elFichaClinicaAMR("Clinica"))limpiarFichaClinicaAMR(true);return}
+ const field=document.getElementById("pacienteId"),card=field?.closest?.(".card")||field?.parentElement;
+ if(!card?.append||elFichaClinicaAMR("Clinica"))return;
+ const wrap=nodoFichaClinicaAMR("div");wrap.id="amrFichaClinica";wrap.hidden=true;
+ wrap.style.cssText="margin:16px 0;min-width:0";
+ const title=nodoFichaClinicaAMR("h3","Historia y documentación del paciente");wrap.append(title,botonFichaClinicaAMR("Actualizar historia y documentos",()=>{const s=fichaClinicaAMR;if(vigenteFichaClinicaAMR(s))abrirFichaClinicaAMR(s.pid)}));
+ for(const [suffix,label] of [["Historia","Historial clínico"],["Legal","Documentos legales"]]){
+  const panel=nodoFichaClinicaAMR("details");panel.id="amrFicha"+suffix;panel.style.cssText="margin:12px 0;padding:14px;border:1px solid #8da99e;border-radius:14px;min-width:0";
+  const summary=nodoFichaClinicaAMR("summary",label);summary.id="amrFicha"+suffix+"Titulo";summary.style.cssText="cursor:pointer;font-weight:700";
+  const content=nodoFichaClinicaAMR("div");content.id="amrFicha"+suffix+"Contenido";content.style.cssText="margin-top:12px;overflow-wrap:anywhere";
+  panel.append(summary,content);wrap.append(panel);
+ }
+ card.append(wrap);
+}
+function fechaFichaClinicaAMR(v){
+ if(!v)return "Sin fecha registrada";
+ const s=String(v);if(/^\d{4}-\d{2}-\d{2}$/.test(s))return fechaFactura(s);
+ const d=new Date(s);return Number.isFinite(d.getTime())?d.toLocaleString("es-ES",{timeZone:"Europe/Madrid"}):"Sin fecha válida";
+}
+async function filasFichaClinicaAMR(s,tabla,cols){
+ const rows=[];let last=null;
+ for(;;){
+  if(!vigenteFichaClinicaAMR(s))throw Error("La ficha ha cambiado.");
+  let q=sb.from(tabla).select(cols).eq("clinica_id",s.cid).eq("paciente_id",s.pid);
+  if(last!==null)q=q.gt("id",last);
+  const r=await q.order("id",{ascending:true}).limit(150);
+  if(!vigenteFichaClinicaAMR(s))throw Error("La ficha ha cambiado.");
+  if(r.error)throw r.error;
+  const lote=r.data||[];if(!lote.length)return rows;
+  if(lote.some(d=>String(d.paciente_id)!==String(s.pid)||String(d.clinica_id)!==String(s.cid)))throw Error("Respuesta de una ficha distinta.");
+  const nuevo=lote.at(-1)?.id;if(nuevo==null||nuevo===last)throw Error("Lectura incompleta.");
+  rows.push(...lote);last=nuevo;
+ }
+}
+function mensajeFichaClinicaAMR(s,k,msg,recargar=false){
+ if(!vigenteFichaClinicaAMR(s))return;
+ const body=elFichaClinicaAMR(k+"Contenido");
+ if(!body)return;body.replaceChildren(nodoFichaClinicaAMR("p",msg,"amr-report-note"));
+ if(recargar)body.append(botonFichaClinicaAMR("Volver a consultar",()=>abrirFichaClinicaAMR(s.pid)));
+}
+async function abrirFichaClinicaAMR(id){
+ if(!puedeAnamnesisAMR()||!pacienteAnamnesisValidoAMR(id)){limpiarFichaClinicaAMR();return}
+ initFichaClinicaAMR();
+ const panel=elFichaClinicaAMR("Clinica");if(!panel)return;
+ const pid=Number(id),anterior=fichaClinicaAMR,mismo=vigenteFichaClinicaAMR(anterior)&&anterior.pid===pid;
+ fichaClinicaAMR={pid,cid:clinicaId(),epoch:accessEpoch,historia:null,docs:null,revisionVista:0};
+ const s=fichaClinicaAMR;
+ if(!mismo)for(const k of ["RetornoHistoria","RetornoLegal"])elFichaClinicaAMR(k)?.remove?.();
+ panel.hidden=false;
+ for(const k of ["Historia","Legal"]){
+  const titulo=elFichaClinicaAMR(k+"Titulo");if(titulo)titulo.textContent=k==="Historia"?"Historial clínico":"Documentos legales";
+  const detail=elFichaClinicaAMR(k);if(detail&&!mismo)detail.open=false;
+  mensajeFichaClinicaAMR(s,k,"Consultando registros del paciente…");
+ }
+ const cargarHistoria=async()=>{
+  try{
+   const r=await sb.from("historias_clinicas").select("*").eq("clinica_id",s.cid).eq("paciente_id",s.pid).maybeSingle();
+   if(!vigenteFichaClinicaAMR(s))return;
+   if(r.error)throw r.error;
+   if(r.data&&(String(r.data.paciente_id)!==String(pid)||String(r.data.clinica_id)!==String(s.cid)))throw Error("Respuesta de otra ficha.");
+   s.historia=r.data||null;s.historiaCargada=true;mostrarHistoriaFichaAMR(s);
+  }catch{mensajeFichaClinicaAMR(s,"Historia","No se pudo consultar la historia clínica. No se ha modificado ningún dato.",true)}
+ };
+ const cargarLegal=async()=>{
+  try{
+   const [docs,firmas]=await Promise.all([
+    filasFichaClinicaAMR(s,"consentimientos","id,clinica_id,paciente_id,tipo,fecha,created_at,aceptado"),
+    filasFichaClinicaAMR(s,"firmas_sesiones","id,clinica_id,paciente_id,fecha,created_at,hora,confirmado")
+   ]);
+   if(!vigenteFichaClinicaAMR(s))return;
+   s.docs=[...docs.map(d=>({...d,tabla:"consentimientos"})),...firmas.map(d=>({...d,tipo:"sesion",tabla:"firmas_sesiones"}))].sort((a,b)=>String(b.fecha||b.created_at||"").localeCompare(String(a.fecha||a.created_at||""))||Number(b.id)-Number(a.id));
+   mostrarLegalFichaAMR(s);
+  }catch{mensajeFichaClinicaAMR(s,"Legal","No se pudieron consultar los documentos. Vuelve a intentarlo.",true)}
+ };
+ await Promise.all([cargarHistoria(),cargarLegal()]);
+}
+function renovarFichaClinicaAMR(pid){
+ const s=fichaClinicaAMR;
+ if(vigenteFichaClinicaAMR(s)&&Number(pid)===s.pid)abrirFichaClinicaAMR(s.pid);
+}
+function mostrarHistoriaFichaAMR(s){
+ if(!vigenteFichaClinicaAMR(s)||!s.historiaCargada)return;
+ const body=elFichaClinicaAMR("HistoriaContenido");if(!body)return;
+ body.replaceChildren();
+ const h=s.historia,evos=Array.isArray(h?.evoluciones)?h.evoluciones:[];
+ elFichaClinicaAMR("HistoriaTitulo").textContent="Historial clínico · "+evos.length+(evos.length===1?" evolución":" evoluciones");
+ if(!h)body.append(nodoFichaClinicaAMR("p","No hay historia clínica registrada."));
+ else{
+  for(const [col,label] of camposFichaClinicaAMR){
+   const item=nodoFichaClinicaAMR("div",null,"item");
+   item.append(nodoFichaClinicaAMR("b",label));const p=nodoFichaClinicaAMR("p",h[col]||"Sin registrar");p.style.whiteSpace="pre-wrap";item.append(p);body.append(item);
+  }
+  body.append(nodoFichaClinicaAMR("h4","Evoluciones registradas"));
+  if(!evos.length)body.append(nodoFichaClinicaAMR("p","Sin evoluciones."));
+  for(const e of [...evos].sort((a,b)=>String(b?.fecha||"").localeCompare(String(a?.fecha||"")))){
+   const item=nodoFichaClinicaAMR("div",null,"item"),p=nodoFichaClinicaAMR("p",e?.texto||"");p.style.whiteSpace="pre-wrap";
+   item.append(nodoFichaClinicaAMR("b",fechaFichaClinicaAMR(e?.fecha)),p);body.append(item);
+  }
+ }
+ if(puedeEditarAnamnesisAMR())body.append(botonFichaClinicaAMR("Editar historia / añadir evolución",()=>abrirHistoriaDesdeFichaAMR(s)));
+}
+function nombreDocumentoFichaAMR(tipo){return Object.prototype.hasOwnProperty.call(legalDocs,tipo)?legalDocs[tipo][0]:String(tipo||"Documento legal")}
+function mostrarLegalFichaAMR(s){
+ if(!vigenteFichaClinicaAMR(s)||!s.docs)return;
+ const body=elFichaClinicaAMR("LegalContenido");if(!body)return;
+ body.replaceChildren();
+ elFichaClinicaAMR("LegalTitulo").textContent="Documentos legales · "+s.docs.length+(s.docs.length===1?" registro":" registros");
+ const descripcion=nodoFichaClinicaAMR("p","Consentimientos, protección de datos y firmas de sesiones archivadas.","amr-report-note");body.append(descripcion);
+ if(puedeEditarAnamnesisAMR()){
+  const actions=nodoFichaClinicaAMR("div",null,"row");
+  for(const [tipo,label] of [["rgpd","Firmar protección de datos"],["fisio","Firmar consentimiento"],["sesion","Firmar sesión"],["whatsapp","Autorización WhatsApp"],["puncion","Consentimiento punción seca"],["ondas","Consentimiento ondas de choque"]])actions.append(botonFichaClinicaAMR(label,()=>abrirLegalDesdeFichaAMR(s,tipo)));
+  body.append(actions);
+ }
+ if(!s.docs.length)body.append(nodoFichaClinicaAMR("p","No hay documentos legales registrados para este paciente."));
+ for(const d of s.docs){
+  const item=nodoFichaClinicaAMR("div",null,"item");
+  const registrado=d.tabla==="firmas_sesiones"?d.confirmado:d.aceptado;
+  item.append(nodoFichaClinicaAMR("b",nombreDocumentoFichaAMR(d.tipo)),nodoFichaClinicaAMR("p",fechaFichaClinicaAMR(d.fecha||d.created_at)+(d.hora?" · "+d.hora:"")+" · "+(registrado===true?(d.tabla==="firmas_sesiones"?"Confirmado":"Aceptado"):"Sin confirmación")),botonFichaClinicaAMR("Ver registro y firma",()=>verDocumentoFichaAMR(s,d)));
+  body.append(item);
+ }
+ const vista=nodoFichaClinicaAMR("div");vista.id="amrFichaDocumentoVista";body.append(vista);
+}
+async function verDocumentoFichaAMR(s,d){
+ if(!vigenteFichaClinicaAMR(s)||!s.docs?.includes(d))return;
+ const revision=++s.revisionVista,actual=()=>vigenteFichaClinicaAMR(s)&&s.revisionVista===revision;
+ const vista=elFichaClinicaAMR("DocumentoVista");if(!vista)return;
+ vista.replaceChildren(nodoFichaClinicaAMR("p","Abriendo registro…"));
+ try{
+  const r=await sb.from(d.tabla).select("*").eq("clinica_id",s.cid).eq("paciente_id",s.pid).eq("id",d.id).single();
+  if(!actual())return;
+  if(r.error||!r.data||String(r.data.clinica_id)!==String(s.cid)||String(r.data.paciente_id)!==String(s.pid)||String(r.data.id)!==String(d.id))throw Error("Documento no disponible.");
+  const x=r.data;
+  vista.replaceChildren(nodoFichaClinicaAMR("h4",nombreDocumentoFichaAMR(d.tipo)),nodoFichaClinicaAMR("p","Paciente: "+(paciente(s.pid).nombre||"")),nodoFichaClinicaAMR("p","Fecha: "+fechaFichaClinicaAMR(x.fecha||x.created_at)+(x.hora?" · "+x.hora:"")));
+  if(x.profesional)vista.append(nodoFichaClinicaAMR("p","Profesional: "+x.profesional));
+  if(x.centro)vista.append(nodoFichaClinicaAMR("p","Centro: "+x.centro));
+  if(x.notas){const notas=nodoFichaClinicaAMR("p","Observaciones: "+x.notas);notas.style.whiteSpace="pre-wrap";vista.append(notas)}
+  if(typeof x.firma==="string"&&x.firma.length<=3000000&&/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(x.firma)){
+   const img=nodoFichaClinicaAMR("img");img.alt="Firma archivada del paciente";img.style.cssText="display:block;max-width:100%;width:360px;background:white;border:1px solid #ccc;border-radius:8px";img.src=x.firma;vista.append(img);
+  }else vista.append(nodoFichaClinicaAMR("p","No hay una imagen de firma disponible para mostrar."));
+  vista.append(nodoFichaClinicaAMR("p","Se muestran los datos archivados. El texto exacto del documento firmado no se almacena en estos registros.","amr-report-note"),botonFichaClinicaAMR("Cerrar registro",()=>{if(actual()){s.revisionVista++;vista.replaceChildren()}}));
+  vista.scrollIntoView?.({block:"nearest",behavior:"smooth"});
+ }catch{if(actual())vista.replaceChildren(nodoFichaClinicaAMR("p","No se pudo abrir el documento. Vuelve a intentarlo."))}
+}
+function borradorHistoriaFichaAMR(){
+ const pid=Number(document.getElementById("histPaciente")?.value||0),h=historias.find(x=>Number(x.paciente_id)===pid)||{};
+ return !!document.getElementById("nuevaEvolucion")?.value?.trim()||camposFichaClinicaAMR.some(([col,,id])=>String(document.getElementById(id)?.value||"")!==String(h[col]||""));
+}
+function abrirHistoriaDesdeFichaAMR(s){
+ if(!vigenteFichaClinicaAMR(s)||!s.historiaCargada||!puedeEditarAnamnesisAMR()||guardandoHistoria)return;
+ if(borradorHistoriaFichaAMR()&&!confirm("Hay cambios sin guardar en el módulo Historia. ¿Descartarlos y abrir el historial de este paciente?"))return;
+ const select=document.getElementById("histPaciente");if(!select)return;
+ const ev=document.getElementById("nuevaEvolucion");if(ev)ev.value="";
+ historias=historias.filter(h=>Number(h.paciente_id)!==s.pid);if(s.historia)historias.push(s.historia);
+ const nav=[...document.querySelectorAll("nav button")].find(x=>(x.getAttribute("onclick")||"").includes("showSection('historia'"));
+ showSection("historia",nav);select.value=String(s.pid);loadHistoriaToForm();ponerRetornoFichaAMR(s,"Historia",select);
+}
+function abrirLegalDesdeFichaAMR(s,tipo){
+ if(!vigenteFichaClinicaAMR(s)||!puedeEditarAnamnesisAMR()||guardandoLegal||!Object.prototype.hasOwnProperty.call(legalDocs,tipo))return;
+ const select=document.getElementById("legalPaciente"),kind=document.getElementById("legalTipo");if(!select||!kind)return;
+ const mismo=String(select.value)===String(s.pid)&&kind.value===tipo;
+ if(!mismo&&hayBorradorDocsAMR()&&!confirm("Hay un documento en preparación. ¿Descartar ese borrador y abrir el documento de este paciente?"))return;
+ if(borradorHistoriaFichaAMR()&&!confirm("Hay cambios sin guardar en el módulo Historia. ¿Descartarlos y continuar con el documento?"))return;
+ const evo=document.getElementById("nuevaEvolucion");if(evo)evo.value="";
+ if(!mismo){clearFirma();legalNotas.value="";legalAcepta.checked=false}
+ const nav=[...document.querySelectorAll("nav button")].find(x=>(x.getAttribute("onclick")||"").includes("showSection('legal'"));
+ showSection("legal",nav);select.value=String(s.pid);kind.value=tipo;renderLegalDoc();renderLegalHistory();ponerRetornoFichaAMR(s,"Legal",select);
+}
+
+function ponerRetornoFichaAMR(s,modulo,select){
+ const id="Retorno"+modulo;elFichaClinicaAMR(id)?.remove?.();
+ if(!select?.after)return;
+ const b=botonFichaClinicaAMR("Volver a la ficha del paciente",()=>volverFichaClinicaAMR(s.pid,modulo));
+ b.id="amrFicha"+id;b.style.margin="8px 0";select.after(b);
+}
+function volverFichaClinicaAMR(pid,modulo){
+ const s=fichaClinicaAMR;
+ if(!vigenteFichaClinicaAMR(s)||s.pid!==pid||guardandoHistoria||guardandoLegal)return;
+ const select=document.getElementById(modulo==="Historia"?"histPaciente":"legalPaciente");
+ if(String(select?.value)!==String(pid)){alert("La selección ha cambiado. Abre la ficha del paciente desde el listado de Pacientes.");return}
+ if(borradorHistoriaFichaAMR()&&!confirm("Hay cambios sin guardar en Historia. ¿Descartarlos y volver a la ficha?"))return;
+ if(modulo==="Legal"&&hayBorradorDocsAMR()){
+  if(!confirm("Hay un documento en preparación. ¿Descartar ese borrador y volver a la ficha?"))return;
+  clearFirma();legalNotas.value="";legalAcepta.checked=false;
+ }
+ const ev=document.getElementById("nuevaEvolucion");if(ev)ev.value="";
+ const nav=[...document.querySelectorAll("nav button")].find(x=>(x.getAttribute("onclick")||"").includes("showSection('pacientes'"));
+ showSection("pacientes",nav);
+ elFichaClinicaAMR(modulo)?.scrollIntoView?.({block:"start",behavior:"smooth"});
 }

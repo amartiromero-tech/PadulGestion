@@ -2,8 +2,9 @@ const {readFileSync} = require('node:fs');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const source = readFileSync(__dirname + '/../service-worker.js', 'utf8');
+const active=vm.runInNewContext(source+'\nCACHE_NAME',{URL,self:{registration:{scope:'https://example.com/PadulGestion/'},addEventListener(){}}});
 function setup({offline=false, status=200, putFails=false, cached}={}) {
-  const handlers = {}, writes = [], deleted = [], fetched = [];
+  const handlers = {}, writes = [], deleted = [], fetched = [], opened=[];
   const cache = {addAll: async () => {}, put: async (req, res) => {
     if(putFails) throw Error('quota');
     writes.push(req.url);
@@ -13,7 +14,7 @@ function setup({offline=false, status=200, putFails=false, cached}={}) {
     self: {registration:{scope:'https://example.com/PadulGestion/'},
       addEventListener:(type, fn) => handlers[type]=fn,
       skipWaiting(){}, clients:{claim:async()=>{}}},
-    caches:{open:async()=>cache, keys:async()=>['amr-pro-v4','amr-pro-v5','other-app'],
+    caches:{open:async name=>{opened.push(name);return cache}, keys:async()=>['amr-pro-test-old-a','amr-pro-test-old-b',active,'other-app'],
       delete:async key=>deleted.push(key)},
     fetch:async req=>{fetched.push(req.url); if(offline) throw Error('offline');
       return new Response('asset', {status});},
@@ -25,7 +26,7 @@ function setup({offline=false, status=200, putFails=false, cached}={}) {
     try {return response ? await response : undefined;}
     finally {await Promise.all(waits);}
   }
-  return {handlers,writes,deleted,fetched,request};
+  return {handlers,writes,deleted,fetched,opened,request};
 }
 (async()=>{
   const asset='https://example.com/PadulGestion/app.js';
@@ -36,6 +37,7 @@ function setup({offline=false, status=200, putFails=false, cached}={}) {
   assert.equal(t.fetched.length,0);
   assert.equal((await t.request(asset)).status,200);
   assert.deepEqual(t.writes,[asset]);
+  assert.deepEqual(t.opened,[active]);
   console.log('PASS: only listed GET assets intercepted and cached');
   t=setup({status:500});
   assert.equal((await t.request(asset)).status,500);
@@ -54,7 +56,7 @@ function setup({offline=false, status=200, putFails=false, cached}={}) {
   let activation;
   t.handlers.activate({waitUntil:p=>activation=p});
   await activation;
-  assert.deepEqual(t.deleted,['amr-pro-v4']);
+  assert.deepEqual(t.deleted,['amr-pro-test-old-a','amr-pro-test-old-b']);
   console.log('PASS: activation preserves current and unrelated caches');
 })().catch(error=>{console.error(error);process.exitCode=1;});
 

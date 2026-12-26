@@ -4,7 +4,7 @@ function setup(){
  const state={signature:"data:image/png;base64,FICTICIA",wait:null,error:null,throwWrite:false,missing:false,renderError:false},calls=[],alerts=[];
  const elements={legalPaciente:{value:"7"},legalTipo:{value:"rgpd"},legalAcepta:{checked:true},legalNotas:{value:"Observaciones ficticias"}};
  const client={from(table){const call={table};calls.push(call);const q={insert(d){call.data={...d};return q},select(s){call.select=s;return q},async single(){if(state.wait)await state.wait;if(state.throwWrite)throw Error("Sin conexión");return {data:state.missing?null:{...call.data,id:11},error:state.error}}};return q}};
- const ctx={document:{addEventListener(){}},supabase:{createClient:()=>client},localStorage:{getItem:()=>null},alert:m=>alerts.push(m),Date,console,...elements};vm.createContext(ctx);vm.runInContext(source,ctx);
+ const ctx={document:{addEventListener(){},getElementById:id=>elements[id]||null},supabase:{createClient:()=>client},localStorage:{getItem:()=>null},alert:m=>alerts.push(m),Date,console,...elements};vm.createContext(ctx);vm.runInContext(source,ctx);
  const run=s=>vm.runInContext(s,ctx);run('clinicaActiva={id:3,nombre:"Clínica ficticia"};usuarioClinica={rol:"admin",activo:true};pacientes=[{id:7,nombre:"Paciente ficticio"}]');
  ctx.firmaData=()=>state.signature;ctx.clearFirma=()=>{state.signature="BLANK"};ctx.renderLegalHistory=()=>{if(state.renderError)throw Error("Render failed")};
  return {ctx,run,state,calls,alerts};
