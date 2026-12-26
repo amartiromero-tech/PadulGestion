@@ -22,6 +22,7 @@ function limpiarAcceso(){
  localStorage.removeItem("amr_bypass");localStorage.removeItem("clinica_id");
  const password=document.getElementById("loginPassword");if(password)password.value="";
  document.querySelectorAll(".section input,.section textarea,.section select").forEach(el=>{el.value=""});
+ const tituloFicha=document.getElementById("pacienteFormTitulo");if(tituloFicha)tituloFicha.textContent="Nuevo paciente";marcarPacienteActivoAMR();
  document.querySelectorAll(".section .list,#weeklyCalendar,#facturaPreview,#printArea,#iaResultado,#waTexto").forEach(el=>{el.textContent=""});
  document.querySelectorAll(".section").forEach(el=>el.classList.remove("active"));
  document.querySelectorAll("[id^='kpi']").forEach(el=>{el.textContent="—"});
@@ -579,7 +580,139 @@ async function retirarCita(id,soloCancelar=false){
 // Compatibilidad con llamadas anteriores.
 async function deleteCita(id){return retirarCita(id)}
 
-function renderPacientes(){const q=(buscarPaciente?.value||"").toLowerCase(); pacientesList.innerHTML=pacientes.filter(p=>String(p.nombre||"").toLowerCase().includes(q)).map(p=>`<div class="item"><b>${escapeFactura(p.nombre)}</b><p>${escapeFactura(p.telefono||"")} · ${escapeFactura(p.nif||"")}${esRecepcion()?"":" · "+(p.tipo_paciente==="fraternidad"?"Fraternidad-Muprespa":p.tipo_paciente==="privado"?"Privado":"Sin clasificar")}</p><div class="row"><button class="btn light" onclick="editPaciente(${Number(p.id)})">Abrir ficha</button></div></div>`).join("")||"<p>Sin pacientes.</p>"}
+/* ===== Workspace paciente: listado a la izquierda, ficha integral a la derecha ===== */
+function initDistribucionPacientesAMR(){
+ const lista=document.getElementById("pacientesList"),field=document.getElementById("pacienteId");
+ const lateral=lista?.closest?.(".card"),ficha=field?.closest?.(".card"),grid=ficha?.parentElement;
+ if(!grid||!lateral||lateral===ficha||lateral.parentElement!==grid||grid.id==="amrPacientesLayout")return;
+ // Move the existing cards, never clone a form or its event handlers.
+ grid.id="amrPacientesLayout";lateral.id="amrPacientesListado";ficha.id="amrPacienteFicha";
+ grid.insertBefore(lateral,ficha);
+ const titulo=document.getElementById("pacienteFormTitulo"),buscar=document.getElementById("buscarPaciente");
+ if(titulo){titulo.setAttribute("aria-live","polite");ficha.setAttribute("aria-labelledby","pacienteFormTitulo")}
+ if(buscar){buscar.placeholder="Buscar nombre, teléfono o NIF";buscar.setAttribute("aria-label","Buscar pacientes")}
+ const alta=ficha.querySelector('button[onclick="newPaciente()"]');
+ if(alta&&buscar){alta.id="amrNuevoPacienteLista";alta.type="button";alta.onclick=nuevoPacienteDesdeListaAMR;alta.textContent="+ Nuevo paciente";lateral.insertBefore(alta,buscar)}
+ const atajos=document.createElement("div");atajos.id="amrPacienteAtajos";atajos.className="amr-paciente-atajos";atajos.hidden=true;atajos.setAttribute("aria-label","Apartados de la ficha");
+ for(const [label,destino,clinico] of [["Datos","amrPacienteFicha",false],["Sesiones","amrSesionesPanel",true],["Anamnesis y pruebas","amrAnamPanel",true],["Historial","amrFichaHistoria",true],["Documentos legales","amrFichaLegal",true],["Fraternidad","amrMutuaPanel",true]]){
+  const btn=document.createElement("button");btn.type="button";btn.className="btn light";btn.textContent=label;btn.dataset.destino=destino;btn.dataset.clinico=clinico?"1":"0";btn.onclick=()=>irApartadoFichaAMR(destino);atajos.append(btn);
+ }
+ titulo?.after?.(atajos);
+ if(!document.getElementById("amrEstiloDistribucionPacientes")){
+  const style=document.createElement("style");style.id="amrEstiloDistribucionPacientes";
+  style.textContent=`
+#pacientes #amrPacientesLayout{display:grid;grid-template-columns:minmax(235px,310px) minmax(0,1fr);align-items:start;gap:18px}
+#pacientes #amrPacientesListado,#pacientes #amrPacienteFicha{min-width:0;margin-bottom:18px}
+#pacientes #amrPacientesListado{padding:18px;position:sticky;top:12px}
+#pacientes #amrPacientesListado h2{margin-bottom:14px}
+#pacientes #amrNuevoPacienteLista{display:block;width:100%;margin-bottom:12px}
+#pacientes #pacientesList{display:grid;gap:8px;max-height:clamp(240px,66vh,780px);overflow-y:auto;overflow-x:hidden;padding:0 4px 4px 0;overscroll-behavior:contain}
+#pacientes .amr-paciente-opcion{display:flex;flex-direction:column;justify-content:center;align-items:flex-start;gap:5px;width:100%;text-align:left;color:var(--ink);font:inherit;padding:12px 13px;border-radius:13px;border:1px solid rgba(255,255,255,.7);background:rgba(255,255,255,.38);overflow-wrap:anywhere;min-height:60px}
+#pacientes .amr-paciente-opcion b{font-size:14px;line-height:1.35}
+#pacientes .amr-paciente-opcion .amr-paciente-meta{font-size:12px;color:#526373;line-height:1.4}
+#pacientes .amr-paciente-opcion:hover{border-color:#7bbab4;background:rgba(255,255,255,.66)}
+#pacientes .amr-paciente-opcion[aria-pressed="true"]{border-color:#0f9386;background:linear-gradient(115deg,rgba(20,184,166,.18),rgba(124,58,237,.09));box-shadow:inset 4px 0 #0f9386}
+#pacientes .amr-paciente-opcion:focus-visible,#pacientes #amrPacienteAtajos button:focus-visible{outline:2px solid #0f766e;outline-offset:2px}
+#pacientes #amrPacienteFicha{padding:24px;overflow-wrap:anywhere}
+#pacientes #pacienteFormTitulo{font-size:clamp(21px,2.1vw,30px);margin:0 0 16px}
+#pacientes #amrPacienteAtajos:not([hidden]){display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px;padding-bottom:14px;border-bottom:1px solid rgba(148,163,184,.35)}
+#pacientes #amrPacienteAtajos .btn{font-size:13px;padding:8px 12px}
+#pacientes #amrPacienteFicha>.form{display:grid;grid-template-columns:minmax(90px,130px) minmax(0,1fr);align-items:center;gap:10px 14px}
+#pacientes #amrPacienteFicha>.form>label{margin:0}
+#pacientes #amrPacienteFicha>.form>input:not([type="hidden"]),#pacientes #amrPacienteFicha>.form>textarea{min-width:0}
+#pacientes #amrPacienteFicha>.form>#amrTipoPacienteBox:not([hidden]){grid-column:1/-1;display:grid;grid-template-columns:minmax(90px,130px) minmax(0,1fr);align-items:center;gap:14px}
+#pacientes #amrPacienteFicha>.form>button{grid-column:2;justify-self:end}
+#pacientes #amrPacienteFicha details{max-width:100%;min-width:0;scroll-margin-top:16px}
+#pacientes #amrPacienteFicha #amrSesionesPanel:not([hidden]){margin:16px 0;padding:14px;border:1px solid #8da99e;border-radius:14px}
+#pacientes #amrSesionesPanel summary{cursor:pointer;font-weight:700}
+#pacientes #amrPacienteFicha [hidden],#pacientes #amrPacientesListado [hidden]{display:none!important}
+@media(max-width:1100px){
+ .app:has(#pacientes.active){min-width:0;grid-template-columns:210px minmax(0,1fr)}
+ .app:has(#pacientes.active) .main{min-width:0;padding:16px}
+ #pacientes #amrPacientesLayout{grid-template-columns:minmax(190px,255px) minmax(0,1fr);gap:12px}
+ #pacientes #amrPacienteFicha{padding:16px}
+}
+@media(max-width:780px){
+ .app:has(#pacientes.active){display:block;min-width:0}
+ .app:has(#pacientes.active) .sidebar{position:relative;height:auto;padding:10px}
+ .app:has(#pacientes.active) .sidebar .logo{width:64px;height:64px;margin:0 auto 10px}
+ .app:has(#pacientes.active) .sidebar nav{display:flex;overflow-x:auto;gap:6px;padding-bottom:4px}
+ .app:has(#pacientes.active) .sidebar nav button{flex:0 0 auto;white-space:nowrap;padding:9px 12px}
+ .app:has(#pacientes.active) .main{padding:10px}
+ #pacientes #amrPacientesLayout{grid-template-columns:minmax(0,1fr)}
+ #pacientes #amrPacientesListado{position:static;padding:14px;margin-bottom:0}
+ #pacientes #pacientesList{max-height:32vh}
+ #pacientes #amrPacienteFicha>.form,#pacientes #amrPacienteFicha>.form>#amrTipoPacienteBox:not([hidden]){grid-template-columns:minmax(0,1fr);gap:8px}
+ #pacientes #amrPacienteFicha>.form>button{grid-column:1;justify-self:stretch}
+}
+`;
+  document.head.append(style);
+ }
+}
+document.addEventListener("DOMContentLoaded",initDistribucionPacientesAMR);
+function marcarPacienteActivoAMR(){
+ const pid=String(document.getElementById("pacienteId")?.value||"");
+ const listado=document.getElementById("pacientesList");
+ for(const btn of listado?.querySelectorAll?.("[data-paciente-ficha]")||[])btn.setAttribute("aria-pressed",String(btn.dataset.pacienteFicha===pid));
+ const alta=document.getElementById("amrNuevoPacienteLista");if(alta)alta.hidden=![ "admin","fisio","recepcion"].includes(rolActual());
+ const atajos=document.getElementById("amrPacienteAtajos");
+ if(atajos){
+  atajos.hidden=!pid||!paciente(pid).id;
+  for(const btn of atajos.querySelectorAll("button")){
+   const destino=document.getElementById(btn.dataset.destino);
+   const clinico=btn.dataset.clinico==="1";
+   btn.hidden=atajos.hidden||!destino||destino.hidden||(clinico&&!puedeAnamnesisAMR());
+  }
+ }
+}
+function irApartadoFichaAMR(id){
+ if(!puedeVerSeccion("pacientes"))return;
+ const el=document.getElementById(id);
+ if(!el||el.hidden||!document.getElementById("pacienteId")?.value)return;
+ // Clinical quick links are never usable by reception.
+ if(id!=="amrPacienteFicha"&&!puedeAnamnesisAMR())return;
+ if(el.tagName==="DETAILS")el.open=true;
+ el.scrollIntoView?.({block:"start",behavior:"smooth"});
+}
+function puedeSalirDatosPacienteAMR(){
+ if(guardandoPaciente){alert("Espera a que termine el guardado del paciente.");return false}
+ if(!["admin","fisio","recepcion"].includes(rolActual()))return true;
+ const pid=document.getElementById("pacienteId")?.value||"",p=paciente(pid);
+ const ids=[["pacNombre","nombre"],["pacTelefono","telefono"],["pacNif","nif"],["pacDireccion","direccion"],...(!esRecepcion()?[["pacNotas","notas"]]:[])];
+ const cambiado=ids.some(([id,col])=>{const el=document.getElementById(id);return el&&String(el.value??"")!==String(p[col]??"")});
+ const tipo=document.getElementById("amrTipoPaciente");
+ const cambiaTipo=!!p.id&&!esRecepcion()&&tipo&&String(tipo.value??"")!==String(p.tipo_paciente??"");
+ return !(cambiado||cambiaTipo)||confirm("Hay datos administrativos del paciente sin guardar. ¿Descartarlos y cambiar de ficha?");
+}
+function desplazarPacienteDetalleAMR(){
+ const card=document.getElementById("amrPacienteFicha");
+ if(!card?.getBoundingClientRect)return;
+ const rect=card.getBoundingClientRect();
+ if(rect.top<0||rect.top>window.innerHeight-120)card.scrollIntoView?.({block:"start",behavior:"smooth"});
+}
+function abrirPacienteDetalleAMR(id){
+ if(!puedeVerSeccion("pacientes")||!paciente(id).id)return;
+ if(String(document.getElementById("pacienteId")?.value)===String(id)){desplazarPacienteDetalleAMR();return}
+ if(!puedeSalirDatosPacienteAMR())return;
+ if(editPaciente(id))desplazarPacienteDetalleAMR();
+}
+function nuevoPacienteDesdeListaAMR(){
+ if(!["admin","fisio","recepcion"].includes(rolActual())||!puedeSalirDatosPacienteAMR())return;
+ if(newPaciente())desplazarPacienteDetalleAMR();
+}
+function renderPacientes(){
+ initDistribucionPacientesAMR();
+ const normalizar=v=>String(v??"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+ const q=normalizar(buscarPaciente?.value||"").trim(),pid=String(document.getElementById("pacienteId")?.value||"");
+ pacientesList.innerHTML=pacientes.filter(p=>[p.nombre,p.telefono,p.nif].some(v=>normalizar(v).includes(q))).map(p=>{
+  const id=Number(p.id);if(!Number.isSafeInteger(id)||id<1)return "";
+  const tipo=esRecepcion()?"":p.tipo_paciente==="fraternidad"?"Fraternidad-Muprespa":p.tipo_paciente==="privado"?"Privado":"Sin clasificar";
+  const meta=[p.telefono,p.nif,tipo].filter(Boolean).map(escapeFactura).join(" · ");
+  return `<button type="button" class="item amr-paciente-opcion" data-paciente-ficha="${id}" aria-pressed="${String(id)===pid}" aria-controls="amrPacienteFicha" onclick="abrirPacienteDetalleAMR(${id})"><b>${escapeFactura(p.nombre||"Paciente sin nombre")}</b>${meta?`<span class="amr-paciente-meta">${meta}</span>`:""}</button>`;
+ }).join("")||"<p>No hay pacientes que coincidan.</p>";
+ marcarPacienteActivoAMR();
+}
+
 // Sessions derived from the existing appointment history; payment status is not inferred.
 function renderSesionesPaciente(id){
  const box=document.getElementById("amrSesionesPaciente");if(!box)return;
@@ -592,7 +725,7 @@ function renderSesionesPaciente(id){
 document.addEventListener("DOMContentLoaded",()=>{const field=document.getElementById("pacienteId");if(!field)return;const parent=field.closest(".card")||field.parentElement;const panel=document.createElement("details");panel.id="amrSesionesPanel";panel.hidden=true;const summary=document.createElement("summary");summary.textContent="Sesiones";const body=document.createElement("div");body.id="amrSesionesPaciente";body.hidden=true;panel.append(summary,body);parent.append(panel);panel.addEventListener("toggle",()=>{if(panel.open)renderSesionesPaciente(field.value);});});
 
 function newPaciente(){
-  if(!puedeCambiarAnamnesisAMR())return;
+  if(guardandoPaciente||!puedeCambiarAnamnesisAMR())return false;
   limpiarAnamnesisAMR();limpiarFichaClinicaAMR();
   const titulo=document.getElementById?.("pacienteFormTitulo");
   if(titulo)titulo.textContent="Nuevo paciente";
@@ -602,13 +735,14 @@ function newPaciente(){
   pacNif.value="";
   pacDireccion.value="";
   pacNotas.value="";mutuaSeleccionada=null;initMutuaUI();if(document.getElementById('amrTipoPaciente'))document.getElementById('amrTipoPaciente').value='privado';renderMutuaPaciente();
+  marcarPacienteActivoAMR();return true;
 }
 function editPaciente(id){
-  if(!puedeCambiarAnamnesisAMR())return;
+  if(guardandoPaciente||!puedeCambiarAnamnesisAMR())return false;
   const p=paciente(id);
-  if(!p.id)return;
+  if(!p.id)return false;
   const titulo=document.getElementById?.("pacienteFormTitulo");
-  if(titulo)titulo.textContent="Editando paciente: "+p.nombre;
+  if(titulo)titulo.textContent="Ficha de "+p.nombre;
   selectedPacienteId=id;
   pacienteId.value=p.id;renderSesionesPaciente(p.id);const panel=document.getElementById("amrSesionesPanel");if(panel&&!panel.hidden)panel.open=true;
   pacNombre.value=p.nombre||"";
@@ -617,6 +751,7 @@ function editPaciente(id){
   pacDireccion.value=p.direccion||"";
   pacNotas.value=p.notas||"";mutuaSeleccionada=null;initMutuaUI();if(document.getElementById('amrTipoPaciente'))document.getElementById('amrTipoPaciente').value=p.tipo_paciente||'';renderMutuaPaciente();
   abrirAnamnesisAMR(p.id);abrirFichaClinicaAMR(p.id);
+  marcarPacienteActivoAMR();return true;
 }
 let guardandoPaciente=false;
 async function savePaciente(){
