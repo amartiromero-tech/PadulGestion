@@ -6,6 +6,7 @@ let tratamientosMutua=[],mutuaSeleccionada=null,mutuaPlan=null,guardandoMutua=fa
 const rolesPermitidos=["admin","fisio","recepcion","supervisor"];
 function limpiarAcceso(){
  accessEpoch++;
+ limpiarAnamnesisAMR(true);
  limpiarPanelCobrosAMR(true);limpiarCentroMutuaAMR(true);limpiarCierreDiarioAMR(true);limpiarRevisionAsistenciaAMR(true);limpiarDocsAMR(true);limpiarGastosAMR(true);
  revisionResumenMensual++;resumenMensualEnCurso=false;document.getElementById('amrResumenMensual')?.remove();document.getElementById('amrResumenInicio')?.remove();
  filtrosCalendario={busqueda:'',tipo:'todos',estado:'todos'};document.getElementById('amrFiltrosInicio')?.remove();document.getElementById('amrFiltrosAgenda')?.remove();
@@ -184,7 +185,7 @@ function showSection(id, btn){
 }
 
 function render(){
- initResumenMensual();initPanelCobrosAMR();initCentroMutuaAMR();initCierreDiarioAMR();initRevisionAsistenciaAMR();initDocsAMR();initGastosAMR();initCobrosAgenda();actualizarCobrosAgenda();initQuitarCita();actualizarQuitarCita();initAgendaBloqueos();renderBloqueosAgenda();initMutuaUI();renderMutuaPaciente();
+ initResumenMensual();initPanelCobrosAMR();initCentroMutuaAMR();initCierreDiarioAMR();initRevisionAsistenciaAMR();initDocsAMR();initGastosAMR();initCobrosAgenda();actualizarCobrosAgenda();initQuitarCita();actualizarQuitarCita();initAgendaBloqueos();renderBloqueosAgenda();initMutuaUI();renderMutuaPaciente();initAnamnesisAMR();
  renderSesionesPaciente(document.getElementById("pacienteId")?.value);
  fillSelects(); renderDashboard(); renderCalendar(); renderToday(); renderCitas(); renderPacientes(); renderLegalHistory(); loadHistoriaToForm(); renderFacturas();
 }
@@ -590,6 +591,8 @@ function renderSesionesPaciente(id){
 document.addEventListener("DOMContentLoaded",()=>{const field=document.getElementById("pacienteId");if(!field)return;const parent=field.closest(".card")||field.parentElement;const panel=document.createElement("details");panel.id="amrSesionesPanel";panel.hidden=true;const summary=document.createElement("summary");summary.textContent="Sesiones";const body=document.createElement("div");body.id="amrSesionesPaciente";body.hidden=true;panel.append(summary,body);parent.append(panel);panel.addEventListener("toggle",()=>{if(panel.open)renderSesionesPaciente(field.value);});});
 
 function newPaciente(){
+  if(!puedeCambiarAnamnesisAMR())return;
+  limpiarAnamnesisAMR();
   const titulo=document.getElementById?.("pacienteFormTitulo");
   if(titulo)titulo.textContent="Nuevo paciente";
   pacienteId.value="";renderSesionesPaciente(null);const panel=document.getElementById("amrSesionesPanel");if(panel)panel.open=false;
@@ -600,6 +603,7 @@ function newPaciente(){
   pacNotas.value="";mutuaSeleccionada=null;initMutuaUI();if(document.getElementById('amrTipoPaciente'))document.getElementById('amrTipoPaciente').value='privado';renderMutuaPaciente();
 }
 function editPaciente(id){
+  if(!puedeCambiarAnamnesisAMR())return;
   const p=paciente(id);
   if(!p.id)return;
   const titulo=document.getElementById?.("pacienteFormTitulo");
@@ -611,10 +615,12 @@ function editPaciente(id){
   pacNif.value=p.nif||"";
   pacDireccion.value=p.direccion||"";
   pacNotas.value=p.notas||"";mutuaSeleccionada=null;initMutuaUI();if(document.getElementById('amrTipoPaciente'))document.getElementById('amrTipoPaciente').value=p.tipo_paciente||'';renderMutuaPaciente();
+  abrirAnamnesisAMR(p.id);
 }
 let guardandoPaciente=false;
 async function savePaciente(){
   if(guardandoPaciente)return;
+  const anam=fichaAnamnesisAMR;if(vigenteAnamnesisAMR(anam)&&(anam.guardando||anam.subiendo||anam.cargada&&!igualesAnamnesisAMR(anam.base,valoresAnamnesisAMR())||anamElAMR("Archivo")?.files?.length))return alert("Guarda primero la anamnesis o el archivo pendiente antes de guardar los datos administrativos.");
   const id=pacienteId.value,epoch=accessEpoch;
   const data={
     nombre:pacNombre.value.trim(),
@@ -2941,4 +2947,203 @@ function descargarBalancePeriodoAMR(tipo){
   const link=document.createElement("a");link.href=url;link.download="AMR-balance-"+l.clave+"."+tipo;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
   if(aviso)aviso.textContent=(pdf?"PDF":"CSV")+" del periodo generado. Revisa las descargas.";
  }catch(e){if(aviso)aviso.textContent="No se pudo exportar. Actualiza el balance y revisa los importes."}
+}
+
+/* ===== Anamnesis clínica y pruebas complementarias privadas ===== */
+const colsAnamnesisAMR="clinica_id,paciente_id,fecha_nacimiento,antecedentes,actividad_deportiva,pruebas_complementarias,revision";
+const bucketPruebasAMR="amr-pruebas-paciente",maxPruebaAMR=6*1024*1024;
+const tiposPruebaAMR={rm:"Resonancia magnética",radiografia:"Radiografía",ecografia:"Ecografía",informe:"Informe clínico",otra:"Otra prueba"};
+const formatosPruebaAMR={"image/jpeg":"jpg","image/png":"png","image/webp":"webp","application/pdf":"pdf"};
+const patronPruebaAMR=/^(rm|radiografia|ecografia|informe|otra)-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.(jpg|png|webp|pdf)$/;
+let fichaAnamnesisAMR=null,previewPruebaAMR=null;
+function anamElAMR(k){return document.getElementById("amrAnam"+k)}
+function puedeAnamnesisAMR(){return !!clinicaActiva?.id&&["admin","fisio","supervisor"].includes(rolActual())&&puedeVerSeccion("pacientes")}
+function puedeEditarAnamnesisAMR(){return puedeAnamnesisAMR()&&["admin","fisio"].includes(rolActual())}
+function pacienteAnamnesisValidoAMR(id){return Number.isSafeInteger(Number(id))&&Number(id)>0&&!!paciente(id).id}
+function vigenteAnamnesisAMR(s){return !!s&&s===fichaAnamnesisAMR&&s.epoch===accessEpoch&&clinicaActiva?.id===s.cid&&puedeAnamnesisAMR()&&String(pacienteId.value)===String(s.pid)&&pacienteAnamnesisValidoAMR(s.pid)}
+function revocarPruebaAMR(){
+ const img=anamElAMR("Imagen");if(img){img.removeAttribute?.("src");img.hidden=true;img.style.display="none"}
+ if(previewPruebaAMR){URL.revokeObjectURL(previewPruebaAMR);previewPruebaAMR=null}
+}
+function estadoAnamnesisAMR(k,texto){const el=anamElAMR(k);if(el)el.textContent=texto}
+function limpiarAnamnesisAMR(eliminar=false){
+ fichaAnamnesisAMR=null;revocarPruebaAMR();
+ for(const k of ["Nacimiento","Antecedentes","Deporte","Pruebas","Archivo"])if(anamElAMR(k))anamElAMR(k).value="";
+ estadoAnamnesisAMR("Edad","");estadoAnamnesisAMR("Aviso","Guarda primero el paciente y abre su ficha.");estadoAnamnesisAMR("ArchivoAviso","");
+ anamElAMR("Lista")?.replaceChildren?.();
+ const panel=anamElAMR("Panel");if(panel){panel.open=false;panel.hidden=true;if(eliminar)panel.remove?.()}
+}
+function initAnamnesisAMR(){
+ if(!puedeAnamnesisAMR()){if(anamElAMR("Panel"))limpiarAnamnesisAMR(true);return}
+ const field=document.getElementById("pacienteId"),card=field?.closest?.(".card")||field?.parentElement;
+ if(!card?.append||anamElAMR("Panel"))return;
+ const panel=document.createElement("details");panel.id="amrAnamPanel";panel.className="amr-centro-mutua";panel.hidden=true;panel.style.cssText="margin:16px 0;padding:16px;border:1px solid #8da99e;border-radius:14px;min-width:0";
+ panel.innerHTML='<summary style="cursor:pointer;font-weight:700">Anamnesis y pruebas complementarias</summary><p class="amr-report-note">Datos clínicos de esta ficha. Se guardan de forma independiente de los datos administrativos.</p><div class="amr-centro-filtros"><label>Fecha de nacimiento<input type="date" id="amrAnamNacimiento" min="1900-01-01"></label><p id="amrAnamEdad" role="status" aria-live="polite"></p></div><label>Enfermedades y patologías previas<textarea id="amrAnamAntecedentes" rows="4" maxlength="10000" placeholder="Antecedentes relevantes, intervenciones, lesiones previas…"></textarea></label><label>Actividad deportiva<textarea id="amrAnamDeporte" rows="3" maxlength="5000" placeholder="Deporte, frecuencia, intensidad o limitaciones referidas…"></textarea></label><label>Pruebas complementarias e informes<textarea id="amrAnamPruebas" rows="5" maxlength="12000" placeholder="Fecha, tipo de prueba y resultado del informe (RM, ecografía, radiografía…)"></textarea></label><div class="amr-pendientes-actions"><button class="btn" type="button" id="amrAnamGuardar">Guardar anamnesis</button><button class="btn light" type="button" id="amrAnamActualizar">Actualizar ficha</button></div><p role="status" aria-live="polite" id="amrAnamAviso"></p><h3>Fotografías e informes adjuntos</h3><div id="amrAnamSubida"><label>Tipo de prueba<select id="amrAnamTipo"><option value="rm">Resonancia magnética</option><option value="radiografia">Radiografía</option><option value="ecografia">Ecografía</option><option value="informe">Informe clínico</option><option value="otra">Otra prueba</option></select></label><label>Seleccionar foto o PDF<input type="file" id="amrAnamArchivo" accept="image/jpeg,image/png,image/webp,application/pdf"></label><p class="amr-report-note">JPG, PNG, WebP o PDF · máximo 6 MB por archivo. Comprueba que corresponde a este paciente antes de adjuntarlo.</p><button class="btn" type="button" id="amrAnamSubir">Adjuntar archivo</button></div><p role="status" aria-live="polite" id="amrAnamArchivoAviso"></p><div id="amrAnamLista" class="amr-pendientes-list"></div><img id="amrAnamImagen" alt="Vista de la prueba complementaria" hidden style="max-width:100%;height:auto;max-height:70vh;object-fit:contain;display:none;margin:12px auto" loading="lazy">';
+ card.append(panel);
+ anamElAMR("Guardar").onclick=guardarAnamnesisAMR;
+ anamElAMR("Actualizar").onclick=()=>{const s=fichaAnamnesisAMR;if(vigenteAnamnesisAMR(s)&&puedeCambiarAnamnesisAMR())abrirAnamnesisAMR(s.pid)};
+ anamElAMR("Nacimiento").addEventListener("input",actualizarEdadAnamnesisAMR);
+ anamElAMR("Subir").onclick=subirPruebaAMR;
+}
+function edadAnamnesisAMR(iso,hoy=hoyCierreAMR()){
+ if(!iso)return null;
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(iso)||iso<"1900-01-01"||iso>hoy)throw Error("La fecha de nacimiento debe ser válida y no futura.");
+ const d=new Date(iso+"T12:00:00Z");
+ if(!Number.isFinite(d.getTime())||d.toISOString().slice(0,10)!==iso)throw Error("Indica una fecha de nacimiento válida.");
+ return Number(hoy.slice(0,4))-Number(iso.slice(0,4))-(hoy.slice(5)<iso.slice(5)?1:0);
+}
+function actualizarEdadAnamnesisAMR(){
+ const el=anamElAMR("Nacimiento");if(!el)return;
+ try{const edad=edadAnamnesisAMR(el.value);estadoAnamnesisAMR("Edad",edad===null?"":"Edad: "+edad+" años")}catch(e){estadoAnamnesisAMR("Edad",e.message)}
+}
+const camposAnamnesisAMR={Nacimiento:"fecha_nacimiento",Antecedentes:"antecedentes",Deporte:"actividad_deportiva",Pruebas:"pruebas_complementarias"};
+function valoresAnamnesisAMR(){
+ const d=Object.fromEntries(Object.entries(camposAnamnesisAMR).map(([k,col])=>[col,anamElAMR(k)?.value||""]));
+ d.fecha_nacimiento=d.fecha_nacimiento||null;return d;
+}
+function validarAnamnesisAMR(d){
+ edadAnamnesisAMR(d.fecha_nacimiento);
+ if(d.antecedentes.length>10000||d.actividad_deportiva.length>5000||d.pruebas_complementarias.length>12000)throw Error("Uno de los campos supera su longitud máxima.");
+ return d;
+}
+function igualesAnamnesisAMR(a,b){return !!a&&!!b&&Object.values(camposAnamnesisAMR).every(k=>(a[k]??"")===(b[k]??""))}
+function puedeCambiarAnamnesisAMR(){
+ const s=fichaAnamnesisAMR;if(!vigenteAnamnesisAMR(s))return true;
+ if(s.guardando||s.subiendo){alert("Espera a que termine el guardado o la subida de archivo.");return false}
+ if(s.cargada&&!igualesAnamnesisAMR(s.base,valoresAnamnesisAMR())||anamElAMR("Archivo")?.files?.length)
+  return confirm("Hay cambios de anamnesis o un archivo sin adjuntar. ¿Descartarlos y cambiar de ficha?");
+ return true;
+}
+function controlesAnamnesisAMR(s){
+ if(!vigenteAnamnesisAMR(s))return;
+ const editar=puedeEditarAnamnesisAMR(),bloqueado=s.guardando||s.subiendo;
+ for(const k of Object.keys(camposAnamnesisAMR))if(anamElAMR(k))anamElAMR(k).disabled=!editar||!s.cargada||bloqueado;
+ const guardar=anamElAMR("Guardar");if(guardar){guardar.hidden=!editar;guardar.disabled=!editar||!s.cargada||bloqueado}
+ const actualizar=anamElAMR("Actualizar");if(actualizar)actualizar.disabled=bloqueado;
+ const subir=anamElAMR("Subida");if(subir){subir.hidden=!editar;subir.style.display=editar?"":"none"}
+ for(const k of ["Tipo","Archivo","Subir"])if(anamElAMR(k))anamElAMR(k).disabled=!editar||bloqueado||!s.archivosCargados;
+}
+async function abrirAnamnesisAMR(id){
+ limpiarAnamnesisAMR();
+ if(!puedeAnamnesisAMR()||!pacienteAnamnesisValidoAMR(id))return;
+ initAnamnesisAMR();const panel=anamElAMR("Panel");if(!panel)return;
+ const s={cid:clinicaId(),pid:Number(id),epoch:accessEpoch,cargada:false,revision:null,base:null,guardando:false,subiendo:false,archivosCargados:false,archivos:[],borradorArchivo:null,revArchivo:0};
+ fichaAnamnesisAMR=s;panel.hidden=false;panel.open=true;
+ const fecha=anamElAMR("Nacimiento");if(fecha)fecha.max=hoyCierreAMR();
+ controlesAnamnesisAMR(s);estadoAnamnesisAMR("Aviso","Consultando anamnesis…");
+ const load=async()=>{
+  try{
+   const r=await sb.from("anamnesis_paciente").select(colsAnamnesisAMR).eq("clinica_id",s.cid).eq("paciente_id",s.pid).maybeSingle();
+   if(!vigenteAnamnesisAMR(s))return;if(r.error)throw r.error;
+   const fila=r.data;
+   if(fila&&(String(fila.clinica_id)!==String(s.cid)||String(fila.paciente_id)!==String(s.pid)||!Number.isSafeInteger(Number(fila.revision))||Number(fila.revision)<1))throw Error("Ficha no confirmada.");
+   s.base=Object.fromEntries(Object.values(camposAnamnesisAMR).map(k=>[k,fila?.[k]??(k==="fecha_nacimiento"?null:"")]));
+   s.revision=fila?Number(fila.revision):null;s.cargada=true;
+   for(const [k,col] of Object.entries(camposAnamnesisAMR))anamElAMR(k).value=s.base[col]||"";
+   actualizarEdadAnamnesisAMR();estadoAnamnesisAMR("Aviso",fila?"Anamnesis guardada.":"Sin anamnesis registrada.");
+  }catch(e){if(vigenteAnamnesisAMR(s))estadoAnamnesisAMR("Aviso","No se pudo consultar la anamnesis. Pulsa Actualizar ficha antes de editar.")}
+  finally{controlesAnamnesisAMR(s)}
+ };
+ await Promise.all([load(),cargarPruebasAMR(s)]);
+}
+async function guardarAnamnesisAMR(){
+ const s=fichaAnamnesisAMR;if(!vigenteAnamnesisAMR(s)||!puedeEditarAnamnesisAMR()||!s.cargada||s.guardando||s.subiendo)return;
+ let data;try{data=validarAnamnesisAMR(valoresAnamnesisAMR())}catch(e){estadoAnamnesisAMR("Aviso",e.message);return}
+ s.guardando=true;controlesAnamnesisAMR(s);estadoAnamnesisAMR("Aviso","Guardando anamnesis…");
+ try{
+  const q=s.revision===null?sb.from("anamnesis_paciente").insert({...data,clinica_id:s.cid,paciente_id:s.pid}):sb.from("anamnesis_paciente").update(data).eq("clinica_id",s.cid).eq("paciente_id",s.pid).eq("revision",s.revision);
+  const r=await q.select(colsAnamnesisAMR).single();
+  if(!vigenteAnamnesisAMR(s))return;
+  if(r.error||!r.data||String(r.data.clinica_id)!==String(s.cid)||String(r.data.paciente_id)!==String(s.pid)||!igualesAnamnesisAMR(r.data,data)||Number(r.data.revision)!==(s.revision===null?1:s.revision+1))throw Error("No se confirmó la anamnesis. Conserva el borrador y revisa la ficha antes de reintentar; puede haber cambiado desde otro dispositivo.");
+  s.base=data;s.revision=Number(r.data.revision);
+  estadoAnamnesisAMR("Aviso","Anamnesis guardada correctamente.");
+ }catch(e){if(vigenteAnamnesisAMR(s))estadoAnamnesisAMR("Aviso","No se pudo confirmar el guardado. Conserva el borrador y revisa la ficha antes de reintentar.")}
+ finally{if(vigenteAnamnesisAMR(s)){s.guardando=false;controlesAnamnesisAMR(s)}}
+}
+function carpetaPruebaAMR(s){return String(s.cid)+"/"+String(s.pid)}
+function nombrePruebaAMR(nombre){const m=String(nombre).match(patronPruebaAMR);return m?{tipo:m[1],ext:m[2],mime:Object.keys(formatosPruebaAMR).find(k=>formatosPruebaAMR[k]===m[2])}:null}
+async function cargarPruebasAMR(s,informar=true){
+ if(!vigenteAnamnesisAMR(s))return false;
+ const rev=++s.revArchivo;s.archivosCargados=false;controlesAnamnesisAMR(s);
+ if(informar)estadoAnamnesisAMR("ArchivoAviso","Consultando archivos privados…");
+ try{
+  const archivos=[];let offset=0;
+  for(;;){
+   const r=await sb.storage.from(bucketPruebasAMR).list(carpetaPruebaAMR(s),{limit:100,offset,sortBy:{column:"name",order:"asc"}});
+   if(!vigenteAnamnesisAMR(s)||rev!==s.revArchivo)return false;if(r.error)throw r.error;
+   const lote=r.data||[];
+   archivos.push(...lote.filter(x=>x.id&&nombrePruebaAMR(x.name)));
+   if(lote.length<100)break;offset+=lote.length;
+  }
+  s.archivos=[...new Map(archivos.map(x=>[x.name,x])).values()].sort((a,b)=>String(b.created_at||"").localeCompare(String(a.created_at||""))||a.name.localeCompare(b.name));s.archivosCargados=true;
+  renderPruebasAMR(s);
+  if(informar)estadoAnamnesisAMR("ArchivoAviso",s.archivos.length?s.archivos.length+" archivo(s) adjunto(s).":"Sin archivos adjuntos.");
+  return true;
+ }catch(e){if(vigenteAnamnesisAMR(s)&&rev===s.revArchivo){s.archivos=[];renderPruebasAMR(s);estadoAnamnesisAMR("ArchivoAviso","No se pudieron consultar los archivos. Pulsa Actualizar ficha.")}return false}
+ finally{if(vigenteAnamnesisAMR(s)&&rev===s.revArchivo)controlesAnamnesisAMR(s)}
+}
+function renderPruebasAMR(s){
+ const lista=anamElAMR("Lista");if(!lista||!vigenteAnamnesisAMR(s))return;lista.replaceChildren();
+ for(const a of s.archivos){
+  const n=nombrePruebaAMR(a.name);if(!n)continue;
+  const item=document.createElement("div");item.className="amr-pendientes-item";
+  const info=document.createElement("div");info.className="amr-pendientes-info";
+  const b=document.createElement("b");b.textContent=tiposPruebaAMR[n.tipo]+" · "+n.ext.toUpperCase();
+  const fecha=document.createElement("small");fecha.textContent=(a.created_at?String(a.created_at).slice(0,10):"Fecha sin verificar")+" · "+a.name.slice(-11,-4);
+  info.append(b,fecha);
+  const acciones=document.createElement("div");acciones.className="amr-pendientes-actions";
+  if(n.ext!=="pdf"){const ver=document.createElement("button");ver.type="button";ver.className="btn light";ver.textContent="Ver foto";ver.onclick=()=>abrirPruebaAMR(a.name,true);acciones.append(ver)}
+  const bajar=document.createElement("button");bajar.type="button";bajar.className="btn light";bajar.textContent="Descargar";bajar.onclick=()=>abrirPruebaAMR(a.name,false);acciones.append(bajar);
+  item.append(info,acciones);lista.append(item);
+ }
+}
+async function comprobarArchivoPruebaAMR(file,mime=file?.type){
+ if(!file||!formatosPruebaAMR[mime]||!Number.isFinite(file.size)||file.size<=0||file.size>maxPruebaAMR)throw Error("Selecciona JPG, PNG, WebP o PDF de hasta 6 MB.");
+ const a=new Uint8Array(await file.slice(0,12).arrayBuffer()),ascii=(ini,n)=>String.fromCharCode(...a.slice(ini,ini+n));
+ const ok=mime==="image/jpeg"?a[0]===255&&a[1]===216&&a[2]===255:mime==="image/png"?[137,80,78,71,13,10,26,10].every((v,i)=>a[i]===v):mime==="image/webp"?ascii(0,4)==="RIFF"&&ascii(8,4)==="WEBP":ascii(0,5)==="%PDF-";
+ if(!ok)throw Error("El contenido no coincide con el formato indicado.");
+ return formatosPruebaAMR[mime];
+}
+async function subirPruebaAMR(){
+ const s=fichaAnamnesisAMR;if(!vigenteAnamnesisAMR(s)||!puedeEditarAnamnesisAMR()||!s.archivosCargados||s.guardando||s.subiendo)return;
+ const field=anamElAMR("Archivo"),file=field?.files?.[0],tipo=anamElAMR("Tipo")?.value;
+ if(!Object.hasOwn(tiposPruebaAMR,tipo)){estadoAnamnesisAMR("ArchivoAviso","Selecciona el tipo de prueba.");return}
+ s.subiendo=true;controlesAnamnesisAMR(s);estadoAnamnesisAMR("ArchivoAviso","Comprobando archivo…");
+ try{
+  const ext=await comprobarArchivoPruebaAMR(file);if(!vigenteAnamnesisAMR(s))return;
+  if(!s.borradorArchivo||s.borradorArchivo.file!==file||s.borradorArchivo.tipo!==tipo)s.borradorArchivo={file,tipo,name:tipo+"-"+crypto.randomUUID()+"."+ext};
+  const name=s.borradorArchivo.name,path=carpetaPruebaAMR(s)+"/"+name;
+  estadoAnamnesisAMR("ArchivoAviso","Subiendo archivo privado…");
+  const r=await sb.storage.from(bucketPruebasAMR).upload(path,file,{contentType:file.type,cacheControl:"0",upsert:false});
+  if(!vigenteAnamnesisAMR(s))return;
+  if(r.error||r.data?.path!==path){
+   // Ambiguous response: never overwrite. Verify the same randomly assigned object before allowing a retry.
+   const ok=await cargarPruebasAMR(s,false);
+   if(!vigenteAnamnesisAMR(s))return;
+   if(!ok||!s.archivos.some(a=>a.name===name&&Number(a.metadata?.size)===file.size))throw Error("No se confirmó la subida. Comprueba el listado antes de reintentar con el mismo archivo.");
+  }
+  s.borradorArchivo=null;field.value="";
+  const ok=await cargarPruebasAMR(s,false);
+  if(vigenteAnamnesisAMR(s))estadoAnamnesisAMR("ArchivoAviso",ok?"Archivo adjuntado correctamente.":"Archivo adjuntado; actualiza la ficha para consultar el listado.");
+ }catch(e){if(vigenteAnamnesisAMR(s))estadoAnamnesisAMR("ArchivoAviso",e.message||"No se pudo confirmar la subida.")}
+ finally{if(vigenteAnamnesisAMR(s)){s.subiendo=false;controlesAnamnesisAMR(s)}}
+}
+async function abrirPruebaAMR(nombre,ver){
+ const s=fichaAnamnesisAMR,n=nombrePruebaAMR(nombre);
+ if(!vigenteAnamnesisAMR(s)||!s.archivosCargados||!n||!s.archivos.some(a=>a.name===nombre)||s.abriendo)return;
+ s.abriendo=true;revocarPruebaAMR();estadoAnamnesisAMR("ArchivoAviso","Abriendo archivo privado…");
+ try{
+  const r=await sb.storage.from(bucketPruebasAMR).download(carpetaPruebaAMR(s)+"/"+nombre);
+  if(!vigenteAnamnesisAMR(s))return;if(r.error||!r.data)throw Error("No se pudo abrir el archivo.");
+  await comprobarArchivoPruebaAMR(r.data,n.mime);if(!vigenteAnamnesisAMR(s))return;
+  const url=URL.createObjectURL(new Blob([r.data],{type:n.mime}));
+  if(ver&&n.ext!=="pdf"&&anamElAMR("Imagen")){
+   previewPruebaAMR=url;const img=anamElAMR("Imagen");img.src=url;img.hidden=false;img.style.display="block";
+   estadoAnamnesisAMR("ArchivoAviso","Foto abierta en la ficha.");
+  }else{
+   const link=document.createElement("a");link.href=url;link.download="AMR-"+nombre;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
+   estadoAnamnesisAMR("ArchivoAviso","Archivo descargado. Custodia la copia fuera de AMR.");
+  }
+ }catch(e){if(vigenteAnamnesisAMR(s))estadoAnamnesisAMR("ArchivoAviso","No se pudo abrir el archivo. Actualiza la ficha y vuelve a intentarlo.")}
+ finally{if(vigenteAnamnesisAMR(s))s.abriendo=false}
 }
