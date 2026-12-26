@@ -396,10 +396,11 @@ let guardandoCita=false, citaEditId=null, citaOriginal=null;
 function initCobrosAgenda(){
  const estado=document.getElementById("citaEstado");if(!estado||document.getElementById("amrCobros"))return;
  const box=document.createElement("fieldset");box.id="amrCobros";box.hidden=true;box.style.cssText="min-width:0;border:1px solid #9aafa7;border-radius:12px;padding:12px;margin:6px 0";
- box.innerHTML='<legend>Cobro de sesión</legend><label>Estado del pago<select id="amrPago"><option value="">Sin verificar</option><option value="pendiente">Pendiente de pago</option><option value="pagado">Pagada</option></select></label><label>Método<select id="amrMetodo"><option value="">Seleccionar</option><option value="efectivo">Efectivo</option><option value="tarjeta">Tarjeta</option><option value="bizum">Bizum</option><option value="transferencia">Transferencia</option><option value="mutua">Mutua</option></select></label><label>Fecha de cobro<input type="date" id="amrFechaPago"></label><p id="amrCobroAviso" role="status"></p>';
+ box.innerHTML='<legend>Cobro de sesión</legend><label>Estado del pago<select id="amrPago"><option value="">Sin verificar</option><option value="pendiente">Pendiente de pago</option><option value="pagado">Pagada</option></select></label><label>Método<select id="amrMetodo"><option value="">Seleccionar</option><option value="efectivo">Efectivo</option><option value="tarjeta">Tarjeta</option><option value="bizum">Bizum</option><option value="transferencia">Transferencia</option><option value="mutua">Mutua</option></select></label><label>Fecha de cobro<input type="date" id="amrFechaPago"></label><p id="amrCobroAviso" role="status"></p><div id="amrSoftpayAyuda" hidden style="border-top:1px solid #9aafa7;padding-top:12px;margin-top:8px"><h4>Asistente de cobro con Softpay</h4><p id="amrSoftpayImporte"></p><p>Abre Softpay en tu móvil, introduce el importe y comprueba que el pago se ha aprobado. Esta ayuda no envía ningún cargo al terminal.</p><div class="row"><button type="button" class="btn light" onclick="copiarImporteSoftpayAMR()">Copiar importe</button><button type="button" class="btn" onclick="confirmarCobroSoftpayAMR()">He cobrado con Softpay</button></div><p id="amrSoftpayEstado" role="status" aria-live="polite"></p></div>';
  estado.insertAdjacentElement("afterend",box);
  estado.addEventListener("change",()=>{if(estado.value==="Realizada"&&!document.getElementById("amrPago").value)document.getElementById("amrPago").value="pendiente";actualizarCobrosAgenda();});
  document.getElementById("amrPago").addEventListener("change",()=>{const p=document.getElementById("amrPago"),f=document.getElementById("amrFechaPago");if(p.value==="pagado"&&!f.value)f.value=localISO(new Date());actualizarCobrosAgenda();});
+ for(const id of ["citaPrecio","citaPaciente"])document.getElementById(id)?.addEventListener(id==="citaPrecio"?"input":"change",actualizarAsistenteSoftpayAMR);
 }
 function actualizarCobrosAgenda(){
  const box=document.getElementById("amrCobros");if(!box)return;
@@ -411,7 +412,36 @@ function actualizarCobrosAgenda(){
  for(const id of ["amrMetodo","amrFechaPago"])document.getElementById(id).disabled=!paid||readonly||isMutua;
  for(const id of ["citaPaciente","citaFecha","citaHora","citaPrecio","citaEstado"])document.getElementById(id).disabled=readonly||(isMutua&&["citaPaciente","citaPrecio"].includes(id));
  document.getElementById("amrCobroAviso").textContent=isMutua?(locked?"Expediente cerrado. La sesión queda protegida.":"Fraternidad: se cobra la factura completa al terminar el tratamiento."):locked?"Cobro registrado. Los datos económicos y de asistencia quedan protegidos.":"";
-
+ actualizarAsistenteSoftpayAMR();
+}
+function importeAsistenteSoftpayAMR(){
+ if(!clinicaActiva||![ "admin","fisio" ].includes(rolActual())||guardandoCita||!citaEditId||!citaOriginal||citaEstado.value!=="Realizada"||!["Confirmada","Pendiente","Realizada"].includes(citaOriginal.estado)||citaOriginal.tratamiento_mutua_id!=null||citaOriginal.estado_pago==="pagado"||document.getElementById("amrPago")?.value==="pagado"||String(citaPaciente.value)!==String(citaOriginal.paciente_id)||paciente(citaPaciente.value).tipo_paciente!=="privado")return null;
+ const n=centimosResumenAMR(citaPrecio.value);
+ return n!==null&&n>0?n:null;
+}
+function actualizarAsistenteSoftpayAMR(){
+ const panel=document.getElementById("amrSoftpayAyuda");if(!panel)return;
+ const n=importeAsistenteSoftpayAMR();
+ panel.hidden=n===null;
+ document.getElementById("amrSoftpayImporte").textContent=n===null?"":"Importe a cobrar: "+eurosResumenAMR(n)+". Comisión orientativa (0,95 %): "+eurosResumenAMR(comisionTarjetaAMR(n,95))+".";
+ document.getElementById("amrSoftpayEstado").textContent="";
+}
+async function copiarImporteSoftpayAMR(){
+ const n=importeAsistenteSoftpayAMR();if(n===null)return;
+ const epoch=accessEpoch,id=citaEditId;
+ let mensaje;
+ try{await navigator.clipboard.writeText((n/100).toFixed(2).replace(".",","));mensaje="Importe copiado. Introdúcelo en Softpay."}
+ catch{mensaje="No se pudo copiar. Introduce manualmente el importe mostrado."}
+ if(accessEpoch===epoch&&citaEditId===id&&importeAsistenteSoftpayAMR()===n)document.getElementById("amrSoftpayEstado").textContent=mensaje;
+}
+function confirmarCobroSoftpayAMR(){
+ const n=importeAsistenteSoftpayAMR();if(n===null)return;
+ if(!confirm("¿Has comprobado en Softpay que se ha aprobado el cobro de "+eurosResumenAMR(n)+"? Esta acción no realiza un cargo. Después debes guardar la cita."))return;
+ document.getElementById("amrPago").value="pagado";
+ document.getElementById("amrMetodo").value="tarjeta";
+ document.getElementById("amrFechaPago").value=localISO(new Date());
+ actualizarCobrosAgenda();
+ document.getElementById("amrCobroAviso").textContent="Pago confirmado manualmente. Pulsa Guardar cita para registrarlo; la app no ha consultado Softpay.";
 }
 function cargarCobroAgenda(c){
  initCobrosAgenda();const p=document.getElementById("amrPago");if(!p)return;
@@ -1516,7 +1546,15 @@ function centimosResumenAMR(v){if(v===null||v===undefined||v==="")return null;co
 function eurosResumenAMR(n){return (n/100).toLocaleString("es-ES",{minimumFractionDigits:2,maximumFractionDigits:2})+" €"}
 function cifraResumenAMR(n){return (n/100).toLocaleString("es-ES",{minimumFractionDigits:2,maximumFractionDigits:2})}
 function nuevoGrupoAMR(){return {n:0,centimos:0}}
-function resumenContableAMR(mes,sesiones,cobros,mutua,clinica="AMR Clínicas de Fisioterapia",generado=new Date()){
+function comisionTarjetaAMR(bruto,tasaBps){return Math.round(bruto*tasaBps/10000)}
+function tasaTarjetaAMR(v){
+ if(v===null||v===undefined||String(v).trim()==="")throw Error("Indica la comisión de tarjeta.");
+ const n=Number(v);
+ if(!Number.isFinite(n)||n<0||n>100||Math.abs(n*100-Math.round(n*100))>1e-7)throw Error("Indica una comisión entre 0 y 100 %, con hasta dos decimales.");
+ return Math.round(n*100);
+}
+function etiquetaTasaTarjetaAMR(bps){return (bps/100).toLocaleString("es-ES",{minimumFractionDigits:2,maximumFractionDigits:2})+" %"}
+function resumenContableAMR(mes,sesiones,cobros,mutua,clinica="AMR Clínicas de Fisioterapia",generado=new Date(),tasaBps=95){
  const l=limitesMesAMR(mes),g={confirmadas:nuevoGrupoAMR(),pendientesConfirmar:nuevoGrupoAMR(),realizadas:nuevoGrupoAMR(),pagadas:nuevoGrupoAMR(),pendientes:nuevoGrupoAMR(),sinVerificar:nuevoGrupoAMR(),canceladas:nuevoGrupoAMR(),otros:nuevoGrupoAMR()};
  const metodos=Object.fromEntries(metodosResumenAMR.map(([key])=>[key,nuevoGrupoAMR()]));
  const dias={}, incidencias={sinPrecio:0,sinFechaPago:0,sinImporteCobro:0,sinImporteMutua:0},fm={n:0,bruto:0,irpf:0,liquido:0};
@@ -1550,7 +1588,10 @@ function resumenContableAMR(mes,sesiones,cobros,mutua,clinica="AMR Clínicas de 
   sumar(metodos.mutua,liquido);dia(f.fecha_cobro).mutua+=liquido;
  }
  const totalCobrado=Object.values(metodos).reduce((s,v)=>s+v.centimos,0);
- return {...l,clinica:String(clinica||"AMR Clínicas de Fisioterapia"),generado:generado.toLocaleString("es-ES",{timeZone:"Europe/Madrid"}),grupos:g,metodos,dias:Object.entries(dias).sort(([a],[b])=>a.localeCompare(b)),facturasMutua:fm,totalCobrado,incidencias};
+ // Fee estimate on the monthly card total. Actual settlement/transaction rounding may differ.
+ const bruto=metodos.tarjeta.centimos,comision=comisionTarjetaAMR(bruto,tasaBps);
+ const tarjeta={n:metodos.tarjeta.n,tasaBps,bruto,comision,neto:bruto-comision,totalTrasComision:totalCobrado-comision};
+ return {...l,clinica:String(clinica||"AMR Clínicas de Fisioterapia"),generado:generado.toLocaleString("es-ES",{timeZone:"Europe/Madrid"}),grupos:g,metodos,dias:Object.entries(dias).sort(([a],[b])=>a.localeCompare(b)),facturasMutua:fm,totalCobrado,tarjeta,incidencias};
 }
 async function filasResumenAMR(tabla,columnas,filtros,epoch,cid){
  const filas=[];let ultimo=null;
@@ -1566,7 +1607,7 @@ async function filasResumenAMR(tabla,columnas,filtros,epoch,cid){
  }
  return filas;
 }
-async function consultarResumenAMR(mes,epoch,cid){
+async function consultarResumenAMR(mes,epoch,cid,tasaBps=95){
  const l=limitesMesAMR(mes);
  const cols="id,fecha,estado,precio,estado_pago,metodo_pago,fecha_pago,tratamiento_mutua_id";
  const [sesiones,cobros,mutua]=await Promise.all([
@@ -1575,15 +1616,15 @@ async function consultarResumenAMR(mes,epoch,cid){
   filasResumenAMR("facturas","id,tratamiento_mutua_id,estado_cobro,fecha_cobro,total,retencion_irpf,total_liquido",[["eq","estado_cobro","pagada"],["gte","fecha_cobro",l.inicio],["lt","fecha_cobro",l.fin]],epoch,cid)
  ]);
  if(epoch!==accessEpoch||!puedeResumenMensual()||clinicaId()!==cid)throw Error("La sesión de clínica ha cambiado.");
- return resumenContableAMR(mes,sesiones,cobros,mutua,clinicaActiva?.nombre);
+ return resumenContableAMR(mes,sesiones,cobros,mutua,clinicaActiva?.nombre,new Date(),tasaBps);
 }
 function initResumenMensual(){
  const sec=document.getElementById("facturas"),dash=document.getElementById("dashboard");if(!sec)return;
  if(!puedeResumenMensual()){document.getElementById("amrResumenMensual")?.remove();document.getElementById("amrResumenInicio")?.remove();return}
  if(!document.getElementById("amrResumenMensual")){
   const card=document.createElement("div");card.id="amrResumenMensual";card.className="card amr-monthly-report";
-  card.innerHTML='<div class="cardHead"><div><h2>Resumen mensual de citas y cobros</h2><p>Actividad por fecha de sesión y cobros por fecha de pago.</p></div></div><div class="amr-monthly-controls"><label>Mes<input id="amrMesResumen" type="month" onchange="cambiarMesResumenAMR()"></label><button type="button" class="btn light" onclick="ejecutarResumenAMR(false)" id="amrVerResumen">Ver resumen</button><button type="button" class="btn" onclick="ejecutarResumenAMR(true)" id="amrPdfResumen">Descargar PDF</button></div><p id="amrEstadoResumen" role="status" aria-live="polite"></p><div id="amrVistaResumen"></div>';
-  sec.prepend(card);document.getElementById("amrMesResumen").value=mesActualAMR();
+  card.innerHTML='<div class="cardHead"><div><h2>Resumen mensual de citas y cobros</h2><p>Actividad por fecha de sesión y cobros por fecha de pago.</p></div></div><div class="amr-monthly-controls"><label>Mes<input id="amrMesResumen" type="month" onchange="cambiarMesResumenAMR()"></label><label>Comisión tarjeta (%)<input type="number" id="amrComisionTarjeta" min="0" max="100" step="0.01" value="0.95" oninput="cambiarMesResumenAMR()"></label><button type="button" class="btn light" onclick="ejecutarResumenAMR(false)" id="amrVerResumen">Ver resumen</button><button type="button" class="btn" onclick="ejecutarResumenAMR(true)" id="amrPdfResumen">Descargar PDF</button></div><p id="amrEstadoResumen" role="status" aria-live="polite"></p><div id="amrVistaResumen"></div>';
+  sec.prepend(card);document.getElementById("amrMesResumen").value=mesActualAMR();document.getElementById("amrComisionTarjeta").value="0.95";
  }
  if(dash&&!document.getElementById("amrResumenInicio")){
   const top=dash.querySelector(".topbar");
@@ -1597,11 +1638,11 @@ function cambiarMesResumenAMR(){
  for(const id of ["amrVerResumen","amrPdfResumen"])if(document.getElementById(id))document.getElementById(id).disabled=false;
 }
 function vistaResumenAMR(r){
- const g=r.grupos,f=r.facturasMutua,i=r.incidencias;
+ const g=r.grupos,f=r.facturasMutua,i=r.incidencias,t=r.tarjeta;
  const lineas=[["Confirmadas (programadas)",g.confirmadas,false],["Pendientes de confirmar",g.pendientesConfirmar,false],["Realizadas (asistencia confirmada)",g.realizadas,true],["Realizadas y pagadas",g.pagadas,true],["Realizadas pendientes de pago",g.pendientes,true],["Realizadas sin verificar",g.sinVerificar,true],["Canceladas",g.canceladas,false],["Otros estados",g.otros,false]];
  const table=(headers,rows)=>'<div class="amr-report-table-wrap"><table class="amr-report-table"><thead><tr>'+headers.map(h=>'<th>'+escapeFactura(h)+'</th>').join("")+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(v=>'<td>'+escapeFactura(v)+'</td>').join("")+'</tr>').join("")+'</tbody></table></div>';
  const problemas=Object.values(i).reduce((a,b)=>a+b,0);
- return '<div class="amr-report-kpis"><div><small>Cobrado en el mes</small><b>'+eurosResumenAMR(r.totalCobrado)+'</b></div><div><small>Realizadas pendientes de pago</small><b>'+eurosResumenAMR(g.pendientes.centimos)+'</b></div><div><small>Sesiones realizadas</small><b>'+g.realizadas.n+'</b></div></div><div class="amr-report-grid"><div><h3>Actividad del mes</h3>'+table(["Estado actual","Citas","Valor"],lineas.map(([n,x,importe])=>[n,x.n,importe?eurosResumenAMR(x.centimos):"-"]))+'</div><div><h3>Cobros por fecha de pago</h3>'+table(["Método","Registros","Importe"],metodosResumenAMR.map(([key,n])=>[n,r.metodos[key].n,eurosResumenAMR(r.metodos[key].centimos)]).concat([["Total cobrado","",eurosResumenAMR(r.totalCobrado)]]))+'<p>Fraternidad: '+f.n+' facturas cobradas. Bruto '+eurosResumenAMR(f.bruto)+' · IRPF '+eurosResumenAMR(f.irpf)+' · Líquido '+eurosResumenAMR(f.liquido)+'.</p></div></div><p class="amr-report-note">El valor de sesiones refleja el estado actual al emitir el informe, no el saldo histórico a cierre de mes. Las facturas privadas no se suman aparte para evitar duplicidades.</p>'+(problemas?'<p role="alert" class="amr-report-warning">Revisar datos incompletos: sesiones sin precio '+i.sinPrecio+', pagadas sin fecha '+i.sinFechaPago+', cobros sin importe '+i.sinImporteCobro+', facturas mutua con importes incompletos '+i.sinImporteMutua+'.</p>':"");
+ return '<div class="amr-report-kpis"><div><small>Cobrado en el mes</small><b>'+eurosResumenAMR(r.totalCobrado)+'</b></div><div><small>Realizadas pendientes de pago</small><b>'+eurosResumenAMR(g.pendientes.centimos)+'</b></div><div><small>Sesiones realizadas</small><b>'+g.realizadas.n+'</b></div></div><div class="amr-report-grid"><div><h3>Actividad del mes</h3>'+table(["Estado actual","Citas","Valor"],lineas.map(([n,x,importe])=>[n,x.n,importe?eurosResumenAMR(x.centimos):"-"]))+'</div><div><h3>Cobros por fecha de pago</h3>'+table(["Método","Registros","Importe"],metodosResumenAMR.map(([key,n])=>[n,r.metodos[key].n,eurosResumenAMR(r.metodos[key].centimos)]).concat([["Total cobrado","",eurosResumenAMR(r.totalCobrado)]]))+'<p>Fraternidad: '+f.n+' facturas cobradas. Bruto '+eurosResumenAMR(f.bruto)+' · IRPF '+eurosResumenAMR(f.irpf)+' · Líquido '+eurosResumenAMR(f.liquido)+'.</p></div></div><h3>Tarjeta · comisiones Softpay (estimación)</h3>'+table(["Concepto","Importe"],[["Cobros brutos con tarjeta ("+t.n+" registros)",eurosResumenAMR(t.bruto)],["Comisión estimada ("+etiquetaTasaTarjetaAMR(t.tasaBps)+")",eurosResumenAMR(t.comision)],["Neto estimado de tarjeta",eurosResumenAMR(t.neto)],["Total cobrado tras comisión de tarjeta",eurosResumenAMR(t.totalTrasComision)]])+'<p class="amr-report-note">Se aplica el porcentaje indicado a todos los cobros con tarjeta del mes. Es una estimación; verifica la liquidación real de Softpay (puede variar por redondeo, otras tarifas o proveedores).</p><p class="amr-report-note">El valor de sesiones refleja el estado actual al emitir el informe, no el saldo histórico a cierre de mes. Las facturas privadas no se suman aparte para evitar duplicidades.</p>'+(problemas?'<p role="alert" class="amr-report-warning">Revisar datos incompletos: sesiones sin precio '+i.sinPrecio+', pagadas sin fecha '+i.sinFechaPago+', cobros sin importe '+i.sinImporteCobro+', facturas mutua con importes incompletos '+i.sinImporteMutua+'.</p>':"");
 }
 async function ejecutarResumenAMR(descargar){
  if(!puedeResumenMensual()||resumenMensualEnCurso)return;
@@ -1611,7 +1652,8 @@ async function ejecutarResumenAMR(descargar){
  resumenMensualEnCurso=true;const botones=["amrVerResumen","amrPdfResumen"].map(id=>document.getElementById(id));botones.forEach(el=>{if(el)el.disabled=true});
  if(estado)estado.textContent="Consultando los registros del mes...";if(vista)vista.replaceChildren();
  try{
-  const r=await consultarResumenAMR(mes,epoch,cid);if(!vigente())return;
+  const tasa=tasaTarjetaAMR(document.getElementById("amrComisionTarjeta")?.value??"0.95");
+  const r=await consultarResumenAMR(mes,epoch,cid,tasa);if(!vigente())return;
   if(vista)vista.innerHTML=vistaResumenAMR(r);
   if(descargar){const pdf=pdfResumenMensualAMR(r),url=URL.createObjectURL(new Blob([pdf],{type:"application/pdf"}));const link=document.createElement("a");link.href=url;link.download="AMR-resumen-mensual-"+mes+".pdf";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1500)}
   if(estado)estado.textContent=descargar?"PDF generado. Revisa las descargas del navegador.":"Resumen actualizado: "+r.titulo+".";
@@ -1636,7 +1678,7 @@ function pdfResumenMensualAMR(r){
   rows.forEach((row,n)=>{if(n%2===0)rect(M,y,ancho,rowH,stripe);let x=M;row.forEach((v,i)=>{txt(v,i===0?x+7:x+widths[i]-7,y+rowH-6,size,false,ink,i===0?"left":"right");x+=widths[i]});y+=rowH});
   rule(y);return y;
  };
- const g=r.grupos,i=r.incidencias,f=r.facturasMutua,format=n=>cifraResumenAMR(n);
+ const g=r.grupos,i=r.incidencias,f=r.facturasMutua,t=r.tarjeta,format=n=>cifraResumenAMR(n);
  header("Resumen mensual de citas y cobros",r.titulo+"  |  Emitido: "+r.generado);
  rect(M,110,ancho,49,pale);txt("COBRADO EN EL MES",M+12,127,9,true,teal);txt(eurosResumenAMR(r.totalCobrado),M+12,149,20,true,teal);
  txt("Pendiente de pago (sesiones del mes)",W-M-12,128,9,false,muted,"right");txt(eurosResumenAMR(g.pendientes.centimos),W-M-12,149,17,true,ink,"right");
@@ -1649,10 +1691,15 @@ function pdfResumenMensualAMR(r){
  table(["Método / ingreso","Registros","Importe (EUR)"],cobros,[ancho-175,65,110],384,17,9.5);
  txt("Fraternidad-Muprespa: facturas cobradas",M,540,12,true,teal);
  table(["Concepto","Facturas","Importe (EUR)"],[["Importe bruto",f.n,format(f.bruto)],["Retención IRPF","",format(f.irpf)],["Líquido cobrado (incluido en el total)","",format(f.liquido)]],[ancho-175,65,110],550,17,9.5);
- txt("Criterios del informe",M,638,11,true);
+ rect(M,628,ancho,55,pale);
+ txt("Tarjeta / Softpay · comisión estimada "+etiquetaTasaTarjetaAMR(t.tasaBps),M+8,642,10,true,teal);
+ const tarjetaKpis=[["Bruto tarjeta",t.bruto],["Comisión estimada",t.comision],["Neto tarjeta",t.neto],["Total tras comisión",t.totalTrasComision]];
+ tarjetaKpis.forEach(([label,n],j)=>{const x=M+8+j*ancho/4;txt(label,x,656,8.5,false,muted);txt(eurosResumenAMR(n),x,673,11,true,ink)});
+ txt("Estimación sobre todo el importe de tarjeta; verifica la liquidación real de Softpay.",M,694,8.5,false,muted);
+ txt("Criterios del informe",M,711,10,true);
  const notas=["Actividad: valor y estado actual de las sesiones del mes al emitir el informe.","Cobros: fecha de pago registrada, aunque la sesión corresponda a otro mes.","Fraternidad se suma por líquido de factura, no por el valor individual de cada sesión.","Facturas privadas no se suman aparte para evitar duplicidades; informe interno, no libro fiscal."];
- notas.forEach((s,j)=>txt(s,M,653+j*13,8.5,false,muted));
- if(Object.values(i).some(Boolean)){txt("Datos a revisar: sesiones sin precio "+i.sinPrecio+", pagadas sin fecha "+i.sinFechaPago+", cobros sin importe "+i.sinImporteCobro+".",M,716,8.5,true,"0.60 0.18 0.12");txt("Facturas de mutua con importes incompletos o incoherentes: "+i.sinImporteMutua+".",M,729,8.5,true,"0.60 0.18 0.12")}
+ notas.forEach((s,j)=>txt(s,M,724+j*12,8.5,false,muted));
+ if(Object.values(i).some(Boolean)){txt("Datos a revisar: sesiones sin precio "+i.sinPrecio+", pagadas sin fecha "+i.sinFechaPago+", cobros sin importe "+i.sinImporteCobro+".",M,777,8.5,true,"0.60 0.18 0.12");txt("Facturas de mutua con importes incompletos o incoherentes: "+i.sinImporteMutua+".",M,790,8.5,true,"0.60 0.18 0.12")}
  footer(1,2);
  header("Detalle diario de cobros",r.titulo+"  |  Importes en euros");
  const widths=[54,65,65,65,65,65,65,ancho-54-65*6];
