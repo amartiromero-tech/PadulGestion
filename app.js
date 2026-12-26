@@ -6,7 +6,7 @@ let tratamientosMutua=[],mutuaSeleccionada=null,mutuaPlan=null,guardandoMutua=fa
 const rolesPermitidos=["admin","fisio","recepcion","supervisor"];
 function limpiarAcceso(){
  accessEpoch++;
- limpiarPanelCobrosAMR(true);limpiarCentroMutuaAMR(true);
+ limpiarPanelCobrosAMR(true);limpiarCentroMutuaAMR(true);limpiarCierreDiarioAMR(true);
  revisionResumenMensual++;resumenMensualEnCurso=false;document.getElementById('amrResumenMensual')?.remove();document.getElementById('amrResumenInicio')?.remove();
  filtrosCalendario={busqueda:'',tipo:'todos',estado:'todos'};document.getElementById('amrFiltrosInicio')?.remove();document.getElementById('amrFiltrosAgenda')?.remove();
  festivosOficiales=[];bloqueosAgenda=[];festivosCargados=false;bloqueosCargados=false;const cierrePanel=document.getElementById('amrCierresAgenda');if(cierrePanel){cierrePanel.open=false;cierrePanel.hidden=true;document.getElementById('amrBloqueosContenido')?.replaceChildren();}document.getElementById('amrAgendaCalendar')?.replaceChildren();document.getElementById('amrLeyendaInicio')?.replaceChildren();document.getElementById('amrLeyendaAgenda')?.replaceChildren();
@@ -167,7 +167,7 @@ async function loadCloud(){
  }
  pacientes=p.data||[];citas=c.data||[];consentimientos=co.data||[];firmasSesiones=fs.data||[];historias=h.data||[];facturas=f.data||[];
  usuariosClinica=u.data||[];logsSistema=l.data||[];tratamientosMutua=t.data||[];
- limpiarPanelCobrosAMR();limpiarCentroMutuaAMR();
+ limpiarPanelCobrosAMR();limpiarCentroMutuaAMR();limpiarCierreDiarioAMR();
  festivosCargados=!fe.error;bloqueosCargados=!bl.error;festivosOficiales=fe.error?[]:(fe.data||[]);bloqueosAgenda=bl.error?[]:(bl.data||[]);
  selectedPacienteId=pacientes.some(p=>p.id==selectedPacienteId)?selectedPacienteId:(pacientes[0]?.id||null);
  render();aplicarPermisosVisuales();renderUsuariosClinica();renderLogsSistema();
@@ -184,7 +184,7 @@ function showSection(id, btn){
 }
 
 function render(){
- initResumenMensual();initPanelCobrosAMR();initCentroMutuaAMR();initCobrosAgenda();actualizarCobrosAgenda();initQuitarCita();actualizarQuitarCita();initAgendaBloqueos();renderBloqueosAgenda();initMutuaUI();renderMutuaPaciente();
+ initResumenMensual();initPanelCobrosAMR();initCentroMutuaAMR();initCierreDiarioAMR();initCobrosAgenda();actualizarCobrosAgenda();initQuitarCita();actualizarQuitarCita();initAgendaBloqueos();renderBloqueosAgenda();initMutuaUI();renderMutuaPaciente();
  renderSesionesPaciente(document.getElementById("pacienteId")?.value);
  fillSelects(); renderDashboard(); renderCalendar(); renderToday(); renderCitas(); renderPacientes(); renderLegalHistory(); loadHistoriaToForm(); renderFacturas();
 }
@@ -1661,7 +1661,7 @@ async function ejecutarResumenAMR(descargar){
  finally{if(vigente()){resumenMensualEnCurso=false;botones.forEach(el=>{if(el)el.disabled=false})}}
 }
 /* Small self-contained PDF 1.4 writer: standard Helvetica/WinAnsi, no external service or patient identifiers. */
-function pdfResumenMensualAMR(r){
+function pdfResumenMensualAMR(r,arqueo=null){
  const W=595.28,H=841.89,M=42,ancho=W-2*M,teal="0.05 0.39 0.40",ink="0.12 0.20 0.25",muted="0.30 0.37 0.42",pale="0.91 0.96 0.96",stripe="0.96 0.97 0.98";
  const pages=[];let ops=[];
  const esc=s=>String(s??"").normalize("NFC").replace(/\u20ac/g,"\x80").replace(/[\u2013\u2014]/g,"-").replace(/[^\x20-\xff]/g,"?").replace(/([\\()])/g,"\\$1");
@@ -1679,6 +1679,32 @@ function pdfResumenMensualAMR(r){
   rule(y);return y;
  };
  const g=r.grupos,i=r.incidencias,f=r.facturasMutua,t=r.tarjeta,format=n=>cifraResumenAMR(n);
+ if(arqueo!==null){
+  header("Cierre diario de cobros",r.titulo+"  |  Consulta: "+r.generado);
+  rect(M,110,ancho,49,pale);txt("COBRADO EN LA FECHA",M+12,127,9,true,teal);txt(eurosResumenAMR(r.totalCobrado),M+12,149,20,true,teal);
+  txt("Sesiones realizadas: "+g.realizadas.n,W-M-12,128,9,false,muted,"right");txt("Pendientes de pago: "+g.pendientes.n+" · "+eurosResumenAMR(g.pendientes.centimos),W-M-12,149,10,true,ink,"right");
+  txt("1. Cobros por fecha de pago",M,185,13,true,teal);
+  const cobros=metodosResumenAMR.map(([key,n])=>[n,r.metodos[key].n,format(r.metodos[key].centimos)]);
+  cobros.push(["TOTAL COBRADO","",format(r.totalCobrado)]);
+  table(["Método / ingreso","Registros","Importe (EUR)"],cobros,[ancho-175,65,110],195,19,10);
+  txt("2. Comprobación manual (EUR)",M,371,13,true,teal);
+  table(["Método","Registrado","Comprobado","Diferencia"],arqueo.map(a=>[a.nombre,a.esperado===null?"-":format(a.esperado),a.comprobado===null?"Sin comprobar":format(a.comprobado),a.diferencia===null?"-":(a.diferencia>0?"+":"")+format(a.diferencia)]),[ancho-282,94,105,83],382,22,10);
+  const comprobados=arqueo.filter(a=>a.comprobado!==null).length,descuadres=arqueo.filter(a=>a.diferencia!==null&&a.diferencia!==0).length;
+  txt(comprobados+" de 3 métodos comprobados · "+descuadres+" con diferencia.",M,484,10,true,muted);
+  txt("3. Actividad y tarjeta",M,511,13,true,teal);
+  txt("Realizadas pagadas: "+g.pagadas.n+" | Pendientes de pago: "+g.pendientes.n+" | Sin verificar: "+g.sinVerificar.n,M,531,10);
+  txt("Confirmadas: "+g.confirmadas.n+" | Pendientes de confirmar: "+g.pendientesConfirmar.n+" | Canceladas: "+g.canceladas.n,M,547,9.5);
+  txt("Comisión tarjeta estimada ("+etiquetaTasaTarjetaAMR(t.tasaBps)+"): "+eurosResumenAMR(t.comision)+" | Neto estimado: "+eurosResumenAMR(t.neto),M,570,10,true);
+  txt("Fraternidad: "+f.n+" facturas cobradas · líquido "+eurosResumenAMR(f.liquido)+".",M,586,10);
+  txt("Criterios del arqueo",M,620,11,true);
+  ["Comprobación manual de cobros del día: efectivo sin fondo inicial ni otros movimientos;",
+   "tarjeta por importe bruto. Los importes manuales no se guardan en la nube.",
+   "Los cobros se asignan por fecha de pago registrada, aunque la cita sea de otro día.",
+   "Fraternidad se incluye por líquido de factura; no se duplican facturas privadas.",
+   "Comisión estimada: contrasta la liquidación real. Informe interno, no cierre fiscal."].forEach((line,j)=>txt(line,M,636+j*14,9,false,muted));
+  if(Object.values(i).some(Boolean)){txt("Datos a revisar: sesiones sin precio "+i.sinPrecio+", pagadas sin fecha "+i.sinFechaPago+", cobros sin importe "+i.sinImporteCobro+".",M,723,8.5,true,"0.60 0.18 0.12");txt("Facturas mutua con importes incompletos: "+i.sinImporteMutua+".",M,737,8.5,true,"0.60 0.18 0.12")}
+  footer(1,1);
+ }else{
  header("Resumen mensual de citas y cobros",r.titulo+"  |  Emitido: "+r.generado);
  rect(M,110,ancho,49,pale);txt("COBRADO EN EL MES",M+12,127,9,true,teal);txt(eurosResumenAMR(r.totalCobrado),M+12,149,20,true,teal);
  txt("Pendiente de pago (sesiones del mes)",W-M-12,128,9,false,muted,"right");txt(eurosResumenAMR(g.pendientes.centimos),W-M-12,149,17,true,ink,"right");
@@ -1708,6 +1734,7 @@ function pdfResumenMensualAMR(r){
  rows.push(["TOTAL",...metodosResumenAMR.map(([key])=>format(r.metodos[key].centimos)),format(r.totalCobrado)]);
  table(["Día","Efectivo","Bizum","Tarjeta","Transf.","Otros","Mutua","Total"],rows,widths,111,19,8.3);
  txt("Mutua: ingreso líquido de facturas cobradas. Otros: método distinto o no especificado.",M,772,8.5,false,muted);footer(2,2);
+ }
  const objects=[null,"<< /Type /Catalog /Pages 2 0 R >>",null,"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>","<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"];
  const kids=[];
  for(const stream of pages){const pid=objects.length,sid=pid+1;kids.push(pid+" 0 R");objects.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 "+W+" "+H+"] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents "+sid+" 0 R >>","<< /Length "+stream.length+" >>\nstream\n"+stream+"\nendstream")}
@@ -1998,4 +2025,117 @@ async function abrirRegistroCentroMutuaAMR(f,accion,boton){
   else{abrirFacturaMutua(x.id);document.getElementById("facturaPreview")?.scrollIntoView?.({behavior:"smooth",block:"start"})}
  }catch(e){if(vigente())alert(e.message||"No se pudo abrir el registro. Actualiza el centro.")}
  finally{if(vigente()){abriendoCentroMutuaAMR=false;if(boton)boton.disabled=false}}
+}
+
+/* ===== Cierre diario de cobros: arqueo manual, sin cambios en datos clínicos ni bancarios ===== */
+let revisionCierreDiarioAMR=0,cierreDiarioAMR=null,cierreDiarioEnCurso=false;
+const mediosArqueoAMR=[["efectivo","Efectivo"],["bizum","Bizum"],["tarjeta","Tarjeta (bruto del terminal)"]];
+function hoyCierreAMR(){
+ return new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Madrid",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+}
+function validarDiaCierreAMR(dia){
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(dia)||dia<"1900-01-01"||dia>hoyCierreAMR())throw Error("Selecciona una fecha válida, no posterior a hoy.");
+ const d=new Date(dia+"T12:00:00Z");
+ if(!Number.isFinite(d.getTime())||d.toISOString().slice(0,10)!==dia)throw Error("Selecciona una fecha válida.");
+ return dia;
+}
+function resumenCierreAMR(dia,sesiones,cobros,mutua,clinica,generado=new Date(),tasaBps=95){
+ validarDiaCierreAMR(dia);
+ const r=resumenContableAMR(dia.slice(0,7),sesiones.filter(c=>c.fecha===dia),cobros.filter(c=>c.fecha_pago===dia),mutua.filter(f=>f.fecha_cobro===dia),clinica,generado,tasaBps);
+ return {...r,dia,titulo:dia.slice(8,10)+"/"+dia.slice(5,7)+"/"+dia.slice(0,4)};
+}
+function importeArqueoAMR(valor){
+ const s=String(valor??"").trim();
+ if(!s)return null;
+ if(!/^\d{1,8}(?:[.,]\d{1,2})?$/.test(s))throw Error("Introduce un importe positivo o cero, con hasta dos decimales.");
+ return Math.round(Number(s.replace(",","."))*100);
+}
+function compararArqueoAMR(r,entradas){
+ return mediosArqueoAMR.map(([key,nombre])=>{
+  const esperado=r.metodos[key].centimos,comprobado=importeArqueoAMR(entradas[key]);
+  return {key,nombre,esperado,comprobado,diferencia:comprobado===null?null:comprobado-esperado};
+ });
+}
+async function consultarCierreDiarioAMR(dia,epoch,cid,tasaBps){
+ validarDiaCierreAMR(dia);
+ const cols="id,fecha,estado,precio,estado_pago,metodo_pago,fecha_pago,tratamiento_mutua_id";
+ const [sesiones,cobros,mutua]=await Promise.all([
+  filasResumenAMR("citas",cols,[["eq","fecha",dia]],epoch,cid),
+  filasResumenAMR("citas",cols,[["eq","estado_pago","pagado"],["eq","estado","Realizada"],["is","tratamiento_mutua_id",null],["eq","fecha_pago",dia]],epoch,cid),
+  filasResumenAMR("facturas","id,tratamiento_mutua_id,estado_cobro,fecha_cobro,total,retencion_irpf,total_liquido",[["eq","estado_cobro","pagada"],["eq","fecha_cobro",dia]],epoch,cid)
+ ]);
+ if(epoch!==accessEpoch||!puedeResumenMensual()||clinicaId()!==cid)throw Error("La sesión de clínica ha cambiado.");
+ return resumenCierreAMR(dia,sesiones,cobros,mutua,clinicaActiva?.nombre,new Date(),tasaBps);
+}
+function limpiarCierreDiarioAMR(eliminar=false){
+ revisionCierreDiarioAMR++;cierreDiarioAMR=null;cierreDiarioEnCurso=false;
+ const panel=document.getElementById("amrCierreDiarioPanel");
+ if(eliminar){panel?.remove();document.getElementById("amrCierreDiarioInicio")?.remove();return}
+ if(!panel)return;
+ const estado=document.getElementById("amrCierreDiarioEstado"),actualizar=document.getElementById("amrCierreDiarioActualizar"),pdf=document.getElementById("amrCierreDiarioPDF"),arqueo=document.getElementById("amrCierreDiarioArqueo");
+ document.getElementById("amrCierreDiarioVista")?.replaceChildren();
+ document.getElementById("amrCierreDiarioComparacion")?.replaceChildren();
+ if(estado)estado.textContent="Pulsa Consultar para revisar los cobros de esa fecha.";
+ if(actualizar)actualizar.disabled=false;if(pdf)pdf.disabled=true;if(arqueo)arqueo.hidden=true;
+ for(const [key] of mediosArqueoAMR){const input=document.getElementById("amrArqueo_"+key);if(input)input.value=""}
+}
+function initCierreDiarioAMR(){
+ const sec=document.getElementById("facturas"),dash=document.getElementById("dashboard");if(!sec)return;
+ if(!puedeResumenMensual()){limpiarCierreDiarioAMR(true);return}
+ if(!document.getElementById("amrCierreDiarioPanel")){
+  const card=document.createElement("div");card.id="amrCierreDiarioPanel";card.className="card amr-monthly-report";
+  card.innerHTML='<div class="cardHead"><div><h2>Cierre diario de cobros</h2><p>Compara los cobros registrados con los importes comprobados. No modifica los registros.</p></div></div><div class="amr-monthly-controls"><label>Fecha<input id="amrCierreDiarioFecha" type="date"></label><label>Comisión tarjeta (%)<input id="amrCierreDiarioTasa" type="number" min="0" max="100" step="0.01" value="0.95"></label><button type="button" class="btn light" id="amrCierreDiarioActualizar">Consultar</button><button type="button" class="btn" id="amrCierreDiarioPDF" disabled>Descargar PDF</button></div><p id="amrCierreDiarioEstado" role="status" aria-live="polite">Pulsa Consultar para revisar los cobros de esa fecha.</p><div id="amrCierreDiarioVista"></div><div id="amrCierreDiarioArqueo" hidden><h3>Comprobación de cobros (opcional)</h3><p class="amr-report-note">Indica solo los importes de cobros de ese día. En efectivo, excluye el fondo inicial y otros movimientos; en tarjeta, usa el total bruto del terminal, antes de comisiones.</p><div class="amr-monthly-controls">'+mediosArqueoAMR.map(([key,nombre])=>'<label>'+nombre+' (€)<input type="text" inputmode="decimal" id="amrArqueo_'+key+'" autocomplete="off" placeholder="Sin comprobar"></label>').join("")+'</div><div id="amrCierreDiarioComparacion" aria-live="polite"></div><p class="amr-report-note">Los importes comprobados son temporales: descárgalos en PDF si deseas conservarlos. No se guardan en la nube.</p></div>';
+  const resumen=document.getElementById("amrResumenMensual");if(resumen)resumen.after(card);else sec.prepend(card);
+  const fecha=document.getElementById("amrCierreDiarioFecha");fecha.value=hoyCierreAMR();fecha.max=hoyCierreAMR();
+  fecha.addEventListener("change",()=>limpiarCierreDiarioAMR());document.getElementById("amrCierreDiarioTasa").addEventListener("input",()=>limpiarCierreDiarioAMR());
+  document.getElementById("amrCierreDiarioActualizar").onclick=cargarCierreDiarioAMR;
+  document.getElementById("amrCierreDiarioPDF").onclick=descargarCierreDiarioAMR;
+  for(const [key] of mediosArqueoAMR)document.getElementById("amrArqueo_"+key).addEventListener("input",renderComparacionCierreAMR);
+ }
+ if(dash&&!document.getElementById("amrCierreDiarioInicio")){
+  const top=dash.querySelector(".topbar");
+  if(top){const b=document.createElement("button");b.type="button";b.id="amrCierreDiarioInicio";b.className="btn light";b.textContent="Cierre diario";b.onclick=()=>{showSection("facturas");document.getElementById("amrCierreDiarioPanel")?.scrollIntoView?.({behavior:"smooth",block:"start"});cargarCierreDiarioAMR()};top.appendChild(b)}
+ }
+}
+function tablaCierreAMR(headers,rows){
+ return '<div class="amr-report-table-wrap"><table class="amr-report-table"><thead><tr>'+headers.map(h=>'<th scope="col">'+escapeFactura(h)+'</th>').join("")+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(v=>'<td>'+escapeFactura(v)+'</td>').join("")+'</tr>').join("")+'</tbody></table></div>';
+}
+function vistaCierreDiarioAMR(r){
+ const g=r.grupos,t=r.tarjeta,i=r.incidencias;
+ return '<div class="amr-report-kpis"><div><small>Cobrado en la fecha</small><b>'+eurosResumenAMR(r.totalCobrado)+'</b></div><div><small>Sesiones realizadas</small><b>'+g.realizadas.n+'</b></div><div><small>Sesiones del día pendientes de pago</small><b>'+g.pendientes.n+' · '+eurosResumenAMR(g.pendientes.centimos)+'</b></div></div><h3>Cobros registrados por fecha de pago</h3>'+tablaCierreAMR(["Método","Registros","Importe"],metodosResumenAMR.map(([key,n])=>[n,r.metodos[key].n,eurosResumenAMR(r.metodos[key].centimos)]).concat([["Total cobrado","",eurosResumenAMR(r.totalCobrado)]]))+'<h3>Actividad del día</h3>'+tablaCierreAMR(["Estado actual","Citas"],[["Confirmadas",g.confirmadas.n],["Pendientes de confirmar",g.pendientesConfirmar.n],["Realizadas pagadas",g.pagadas.n],["Realizadas pendientes de pago",g.pendientes.n],["Realizadas sin verificar",g.sinVerificar.n],["Canceladas",g.canceladas.n],["Otros estados",g.otros.n]])+'<p><b>Tarjeta:</b> comisión estimada '+etiquetaTasaTarjetaAMR(t.tasaBps)+' · '+eurosResumenAMR(t.comision)+' · Neto estimado '+eurosResumenAMR(t.neto)+'.</p><p class="amr-report-note">Fraternidad se incluye por el importe líquido de las facturas cobradas. El total no suma facturas privadas por separado. La comisión es una estimación; contrástala con Softpay. Si se registra un cobro después, el resultado puede cambiar.</p>'+(Object.values(i).some(Boolean)?'<p role="alert" class="amr-report-warning">Datos por revisar: sesiones sin precio '+i.sinPrecio+', pagadas sin fecha '+i.sinFechaPago+', cobros sin importe '+i.sinImporteCobro+', facturas mutua incompletas '+i.sinImporteMutua+'.</p>':"");
+}
+function leerArqueoCierreAMR(r){
+ return compararArqueoAMR(r,Object.fromEntries(mediosArqueoAMR.map(([key])=>[key,document.getElementById("amrArqueo_"+key)?.value??""])));
+}
+function renderComparacionCierreAMR(){
+ const el=document.getElementById("amrCierreDiarioComparacion"),pdf=document.getElementById("amrCierreDiarioPDF");
+ if(!cierreDiarioAMR||!puedeResumenMensual()||!el){if(pdf)pdf.disabled=true;return}
+ try{
+  const c=leerArqueoCierreAMR(cierreDiarioAMR),n=c.filter(x=>x.comprobado!==null).length,descuadres=c.filter(x=>x.diferencia!==null&&x.diferencia!==0).length;
+  el.innerHTML=tablaCierreAMR(["Método","Registrado","Comprobado","Diferencia","Resultado"],c.map(x=>[x.nombre,eurosResumenAMR(x.esperado),x.comprobado===null?"—":eurosResumenAMR(x.comprobado),x.diferencia===null?"—":(x.diferencia>0?"+":"")+eurosResumenAMR(x.diferencia),x.diferencia===null?"Sin comprobar":x.diferencia===0?"Coincide":x.diferencia<0?"Falta importe":"Sobra importe"]))+'<p class="amr-report-note">'+(n===0?"Todavía no se ha comprobado ningún método.":n+" de 3 métodos comprobados · "+descuadres+" con diferencia.")+'</p>';
+  if(pdf)pdf.disabled=false;
+ }catch(e){el.textContent=e.message;if(pdf)pdf.disabled=true}
+}
+async function cargarCierreDiarioAMR(){
+ if(!puedeResumenMensual()||cierreDiarioEnCurso)return;
+ limpiarCierreDiarioAMR();const dia=document.getElementById("amrCierreDiarioFecha")?.value||"",epoch=accessEpoch,cid=clinicaId(),rev=++revisionCierreDiarioAMR;
+ const estado=document.getElementById("amrCierreDiarioEstado"),vista=document.getElementById("amrCierreDiarioVista"),btn=document.getElementById("amrCierreDiarioActualizar"),arqueo=document.getElementById("amrCierreDiarioArqueo");
+ const vigente=()=>epoch===accessEpoch&&rev===revisionCierreDiarioAMR&&puedeResumenMensual()&&clinicaActiva?.id===cid;
+ cierreDiarioEnCurso=true;if(btn)btn.disabled=true;if(estado)estado.textContent="Consultando los cobros de la fecha...";
+ try{
+  const tasa=tasaTarjetaAMR(document.getElementById("amrCierreDiarioTasa")?.value??"0.95");
+  const r=await consultarCierreDiarioAMR(dia,epoch,cid,tasa);if(!vigente())return;
+  cierreDiarioAMR=r;if(vista)vista.innerHTML=vistaCierreDiarioAMR(r);if(arqueo)arqueo.hidden=false;renderComparacionCierreAMR();
+  if(estado)estado.textContent="Datos del "+r.titulo+" · consulta: "+r.generado+".";
+ }catch(e){if(vigente()&&estado)estado.textContent="No se pudo consultar: "+(e.message||"error de conexión")}
+ finally{if(vigente()){cierreDiarioEnCurso=false;if(btn)btn.disabled=false}}
+}
+function descargarCierreDiarioAMR(){
+ if(!puedeResumenMensual()||!cierreDiarioAMR||cierreDiarioEnCurso)return;
+ const estado=document.getElementById("amrCierreDiarioEstado");
+ try{
+  const r=cierreDiarioAMR,c=leerArqueoCierreAMR(r),pdf=pdfResumenMensualAMR(r,c),url=URL.createObjectURL(new Blob([pdf],{type:"application/pdf"}));
+  const link=document.createElement("a");link.href=url;link.download="AMR-cierre-diario-"+r.dia+".pdf";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
+  if(estado)estado.textContent="PDF del "+r.titulo+" generado. Revisa las descargas.";
+ }catch(e){if(estado)estado.textContent="No se pudo generar el PDF: "+e.message}
 }
