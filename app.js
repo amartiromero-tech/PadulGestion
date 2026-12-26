@@ -6,7 +6,7 @@ let tratamientosMutua=[],mutuaSeleccionada=null,mutuaPlan=null,guardandoMutua=fa
 const rolesPermitidos=["admin","fisio","recepcion","supervisor"];
 function limpiarAcceso(){
  accessEpoch++;
- limpiarAnamnesisAMR(true);limpiarFichaClinicaAMR(true);
+ limpiarAnamnesisAMR(true);limpiarFichaClinicaAMR(true);limpiarVolanteMutuaAMR();hojaMutuaAMR=null;
  limpiarPanelCobrosAMR(true);limpiarCentroMutuaAMR(true);limpiarCierreDiarioAMR(true);limpiarRevisionAsistenciaAMR(true);limpiarDocsAMR(true);limpiarGastosAMR(true);
  revisionResumenMensual++;resumenMensualEnCurso=false;document.getElementById('amrResumenMensual')?.remove();document.getElementById('amrResumenInicio')?.remove();
  filtrosCalendario={busqueda:'',tipo:'todos',estado:'todos'};document.getElementById('amrFiltrosInicio')?.remove();document.getElementById('amrFiltrosAgenda')?.remove();
@@ -725,7 +725,7 @@ function renderSesionesPaciente(id){
 document.addEventListener("DOMContentLoaded",()=>{const field=document.getElementById("pacienteId");if(!field)return;const parent=field.closest(".card")||field.parentElement;const panel=document.createElement("details");panel.id="amrSesionesPanel";panel.hidden=true;const summary=document.createElement("summary");summary.textContent="Sesiones";const body=document.createElement("div");body.id="amrSesionesPaciente";body.hidden=true;panel.append(summary,body);parent.append(panel);panel.addEventListener("toggle",()=>{if(panel.open)renderSesionesPaciente(field.value);});});
 
 function newPaciente(){
-  if(guardandoPaciente||!puedeCambiarAnamnesisAMR())return false;
+  if(guardandoPaciente||!puedeSalirVolanteMutuaAMR()||!puedeCambiarAnamnesisAMR())return false;
   limpiarAnamnesisAMR();limpiarFichaClinicaAMR();
   const titulo=document.getElementById?.("pacienteFormTitulo");
   if(titulo)titulo.textContent="Nuevo paciente";
@@ -738,7 +738,7 @@ function newPaciente(){
   marcarPacienteActivoAMR();return true;
 }
 function editPaciente(id){
-  if(guardandoPaciente||!puedeCambiarAnamnesisAMR())return false;
+  if(guardandoPaciente||!puedeSalirVolanteMutuaAMR()||!puedeCambiarAnamnesisAMR())return false;
   const p=paciente(id);
   if(!p.id)return false;
   const titulo=document.getElementById?.("pacienteFormTitulo");
@@ -756,6 +756,7 @@ function editPaciente(id){
 let guardandoPaciente=false;
 async function savePaciente(){
   if(guardandoPaciente)return;
+  if(volantePendienteMutuaAMR())return alert("Adjunta primero el volante pendiente o quita el archivo seleccionado.");
   const anam=fichaAnamnesisAMR;if(vigenteAnamnesisAMR(anam)&&(anam.guardando||anam.subiendo||anam.cargada&&!igualesAnamnesisAMR(anam.base,valoresAnamnesisAMR())||anamElAMR("Archivo")?.files?.length))return alert("Guarda primero la anamnesis o el archivo pendiente antes de guardar los datos administrativos.");
   const id=pacienteId.value,epoch=accessEpoch;
   const data={
@@ -1568,17 +1569,17 @@ function initMutuaUI(){
  field.insertAdjacentElement("afterend",box);
  const panel=document.createElement("div");panel.id="amrMutuaPanel";panel.hidden=true;panel.style.cssText="margin:16px 0;padding:16px;border:1px solid #8da99e;border-radius:14px;min-width:0";
  const card=field.closest(".card")||field.parentElement;card.append(panel);
- document.getElementById("amrTipoPaciente").addEventListener("change",()=>{mutuaSeleccionada=null;renderMutuaPaciente()});
+ document.getElementById("amrTipoPaciente").addEventListener("change",()=>{if(!puedeSalirVolanteMutuaAMR()){document.getElementById("amrTipoPaciente").value=paciente(Number(document.getElementById("pacienteId")?.value||0)).tipo_paciente||"fraternidad";return}mutuaSeleccionada=null;renderMutuaPaciente()});
 }
 
 function renderMutuaPaciente(){
  const panel=document.getElementById("amrMutuaPanel"),box=document.getElementById("amrTipoPacienteBox"),type=document.getElementById("amrTipoPaciente");if(!panel||!box||!type)return;
  const allowed=!!clinicaActiva&&["admin","fisio","supervisor"].includes(rolActual()),editable=mutuaPuedeEditar();
- box.hidden=!allowed;type.disabled=!editable;panel.replaceChildren();panel.hidden=true;mutuaPlan=null;if(!allowed)return;
+ box.hidden=!allowed;type.disabled=!editable;panel.replaceChildren();panel.hidden=true;mutuaPlan=null;if(!allowed){limpiarVolanteMutuaAMR();hojaMutuaAMR=null;return}
  const pid=Number(document.getElementById("pacienteId")?.value||0),p=paciente(pid),episodes=tratamientosMutua.filter(t=>t.paciente_id==pid&&t.clinica_id==clinicaActiva?.id);
- if(type.value!=="fraternidad"&&p.tipo_paciente!=="fraternidad"&&!episodes.length)return;
+ if(type.value!=="fraternidad"&&p.tipo_paciente!=="fraternidad"&&!episodes.length){limpiarVolanteMutuaAMR();hojaMutuaAMR=null;return}
  panel.hidden=false;
- if(!p.id||p.tipo_paciente!=="fraternidad"&&!episodes.length){panel.innerHTML="<h3>Fraternidad-Muprespa</h3><p>Guarda primero el paciente con el tipo Fraternidad. Después abre su ficha para crear el expediente.</p>";return}
+ if(!p.id||p.tipo_paciente!=="fraternidad"&&!episodes.length){panel.innerHTML="<h3>Fraternidad-Muprespa</h3><p>Guarda primero el paciente con el tipo Fraternidad. Después abre su ficha para crear el expediente.</p>";limpiarVolanteMutuaAMR();hojaMutuaAMR=null;return}
  const active=episodes.find(t=>t.estado==="activo");
  let t=mutuaSeleccion();
  if(mutuaSeleccionada!=="nuevo"&&!t){t=active||episodes[0]||null;mutuaSeleccionada=t?.id??"nuevo";}
@@ -1592,15 +1593,23 @@ function renderMutuaPaciente(){
  ${episodes.length?`<label for="amrMutuaSelector">Expediente</label><select id="amrMutuaSelector" onchange="mutuaCambiar(this.value)">${options}${canCreate?`<option value="nuevo"${!t?" selected":""}>+ Nuevo expediente</option>`:""}</select>`:""}
  ${!t&&!canCreate?"<p>No hay expediente disponible.</p>":`<div class="form"><label for="amrExpediente">Número de expediente</label><input id="amrExpediente" maxlength="100" value="${escapeFactura(t?.expediente||"")}" ${canEdit?"":"disabled"}><label for="amrAutorizadas">Sesiones autorizadas</label><input type="number" id="amrAutorizadas" min="1" max="100" step="1" value="${Number(t?.sesiones_autorizadas||10)}" ${canEdit?"":"disabled"}>${canEdit?`<button type="button" class="btn light" onclick="guardarExpedienteMutua()">${t?"Guardar expediente":"Crear expediente"}</button>`:""}</div>`}
  ${t?`<p><b>Estado: ${t.estado==="alta"?"Alta · "+fechaFactura(t.fecha_alta):"En tratamiento"}</b></p>
+ <div id="amrVolanteMutuaSlot"></div>
  <p>Realizadas: <b>${done.length}</b> · Programadas: <b>${pending.length}</b> · Por agendar: <b>${remaining}</b></p>
  <p>Importe realizado: <b>${dineroFactura(total)} €</b> · Neto previsto: <b>${dineroFactura(net)} €</b></p>
  ${rows.length?`<details><summary>Ver sesiones de este expediente (${rows.length})</summary><div class="list">${rows.slice().sort((a,b)=>a.fecha.localeCompare(b.fecha)||String(a.hora).localeCompare(String(b.hora))).map(c=>`<div class="item"><b>${escapeFactura(fechaFactura(c.fecha))} · ${escapeFactura(c.hora)}</b><p>${estadoSesion(c)}</p><button class="btn light" type="button" onclick="editCita(${Number(c.id)})">Abrir en agenda</button></div>`).join("")}</div></details>`:""}
  ${canEdit&&t.estado==="activo"?`<hr><h4>Programar sesiones</h4>${remaining>0?`<div class="form"><label>Primera fecha<input type="date" id="amrMutuaInicio" min="${localISO(new Date())}" value="${localISO(new Date())}"></label><label>Hora de cada cita<input type="time" id="amrMutuaHora" value="09:00"></label><label>Número de sesiones<input type="number" id="amrMutuaCantidad" min="1" max="${remaining}" value="${remaining}"></label><label>Festivos o cierres que se excluyen<input id="amrMutuaExcluir" placeholder="AAAA-MM-DD, AAAA-MM-DD"></label><p>Se saltan sábados, domingos, festivos oficiales del municipio, cierres en esa hora y fechas que indiques.</p><button type="button" class="btn light" onclick="previsualizarMutua()">Previsualizar fechas</button><div id="amrMutuaPreview" role="status"></div><button type="button" class="btn" id="amrMutuaAgendar" onclick="programarMutua()" disabled>Agendar sesiones</button></div>`:"<p>Todas las sesiones autorizadas están programadas o realizadas.</p>"}<hr><button type="button" class="btn" onclick="altaMutua()" ${done.length===0||pending.length>0?"disabled":""}>Dar alta al tratamiento</button>${pending.length?'<p>Confirma o cancela las sesiones pendientes antes del alta.</p>':""}`:""}
- ${t.estado==="alta"?`<hr><h4>Factura del tratamiento</h4>${invoice?`<p>Factura ${escapeFactura(invoice.numero)} · ${invoice.estado_cobro==="pagada"?"Pagada":"Pendiente de cobro"} · ${dineroFactura(invoice.total_liquido)} €</p><button class="btn light" type="button" onclick="abrirFacturaMutua(${Number(invoice.id)})">Ver factura</button>`:esAdmin()?`<p>${done.length} × 19,00 € = ${dineroFactura(total)} €<br>Retención 15 %: −${dineroFactura(irpf)} €<br><b>Total a cobrar: ${dineroFactura(net)} €</b></p><label>Número de factura<input id="amrMutuaNumero" maxlength="100" placeholder="Número correlativo"></label><button class="btn" type="button" onclick="crearFacturaMutua()">Emitir factura</button>`:"<p>Administración puede emitir la factura.</p>"}`:""}`:""}
+ ${t.estado==="alta"?`<hr><h4>Hoja de asistencia y firmas</h4><p>Fechas de las sesiones realizadas, con casillas para firma manuscrita.</p><button id="amrMutuaHojaFirmas" type="button" class="btn light" onclick="descargarHojaMutuaAMR()">Descargar hoja de firmas (PDF)</button><p id="amrMutuaHojaEstado" role="status" aria-live="polite"></p><hr><h4>Factura del tratamiento</h4>${invoice?`<p>Factura ${escapeFactura(invoice.numero)} · ${invoice.estado_cobro==="pagada"?"Pagada":"Pendiente de cobro"} · ${dineroFactura(invoice.total_liquido)} €</p><button class="btn light" type="button" onclick="abrirFacturaMutua(${Number(invoice.id)})">Ver factura</button>`:esAdmin()?`<p>${done.length} × 19,00 € = ${dineroFactura(total)} €<br>Retención 15 %: −${dineroFactura(irpf)} €<br><b>Total a cobrar: ${dineroFactura(net)} €</b></p><label>Número de factura<input id="amrMutuaNumero" maxlength="100" placeholder="Número correlativo"></label><button class="btn" type="button" onclick="crearFacturaMutua()">Emitir factura</button>`:"<p>Administración puede emitir la factura.</p>"}`:""}`:""}
  `;
+ if(t)montarVolanteMutuaAMR(panel,t);else limpiarVolanteMutuaAMR();
+ if(hojaMutuaAMR&&!contextoMutuaVigenteAMR(hojaMutuaAMR))hojaMutuaAMR=null;
+ if(hojaMutuaAMR){const b=document.getElementById("amrMutuaHojaFirmas");if(b)b.disabled=true}
 }
 
-function mutuaCambiar(v){mutuaSeleccionada=v==="nuevo"?"nuevo":Number(v);renderMutuaPaciente()}
+function mutuaCambiar(v){
+ const destino=v==="nuevo"?"nuevo":Number(v);if(String(destino)===String(mutuaSeleccionada))return;
+ if(!puedeSalirVolanteMutuaAMR()){const select=document.getElementById("amrMutuaSelector");if(select)select.value=String(mutuaSeleccionada??"");return}
+ mutuaSeleccionada=destino;renderMutuaPaciente();
+}
 
 async function guardarExpedienteMutua(){
  if(guardandoMutua||!mutuaPuedeEditar())return;
@@ -1646,11 +1655,11 @@ async function programarMutua(){
 }
 
 async function altaMutua(){
- if(guardandoMutua||!mutuaPuedeEditar())return;const t=mutuaSeleccion();if(!t||t.estado!=="activo")return;
+ if(guardandoMutua||!mutuaPuedeEditar())return;if(volantePendienteMutuaAMR())return alert("Adjunta primero el volante pendiente o quita el archivo seleccionado.");const t=mutuaSeleccion();if(!t||t.estado!=="activo")return;
  const done=citas.filter(c=>c.tratamiento_mutua_id==t.id&&c.estado==="Realizada").length;if(!done)return alert("No hay sesiones realizadas.");
  if(!confirm("¿Dar alta al expediente "+t.expediente+" con "+done+" sesiones realizadas? Quedará cerrado para emitir una sola factura."))return;
  const epoch=accessEpoch;guardandoMutua=true;
- try{const r=await sb.from("tratamientos_mutua").update({estado:"alta"}).eq("id",t.id).eq("clinica_id",clinicaId()).eq("estado","activo").select("id").single();if(r.error||!r.data?.id)throw r.error||Error("Alta no confirmada");if(epoch!==accessEpoch)return;await loadCloud();alert("Alta registrada. Ya se puede emitir la factura.");}catch(e){if(epoch===accessEpoch)alert("No se pudo confirmar el alta: "+e.message)}finally{guardandoMutua=false}
+ try{const r=await sb.from("tratamientos_mutua").update({estado:"alta"}).eq("id",t.id).eq("clinica_id",clinicaId()).eq("estado","activo").select("id").single();if(r.error||!r.data?.id)throw r.error||Error("Alta no confirmada");if(epoch!==accessEpoch)return;await loadCloud();alert("Alta registrada. Ya puedes descargar la hoja de firmas y emitir la factura.");}catch(e){if(epoch===accessEpoch)alert("No se pudo confirmar el alta: "+e.message)}finally{guardandoMutua=false}
 }
 
 async function crearFacturaMutua(){
@@ -2220,7 +2229,7 @@ async function abrirRegistroCentroMutuaAMR(f,accion,boton){
   const ajeno=y=>String(y.paciente_id)!==String(f.pacienteId);
   tratamientosMutua=[...tratamientosMutua.filter(ajeno),...ts];citas=[...citas.filter(ajeno),...cs];facturas=[...facturas.filter(ajeno),...fs];
   if(!p.error&&p.data?.clinica_id===cid)pacientes=[...pacientes.filter(y=>String(y.id)!==String(p.data.id)),p.data];
-  if(accion==="expediente"){showSection("pacientes");editPaciente(p.data.id);mutuaSeleccionada=t.id;renderMutuaPaciente();document.getElementById("amrMutuaPanel")?.scrollIntoView?.({behavior:"smooth",block:"start"})}
+  if(accion==="expediente"){if(!editPaciente(p.data.id))return;showSection("pacientes");mutuaSeleccionada=t.id;renderMutuaPaciente();document.getElementById("amrMutuaPanel")?.scrollIntoView?.({behavior:"smooth",block:"start"})}
   else if(accion==="cobrar")await cobrarFacturaMutua(x.id);
   else{abrirFacturaMutua(x.id);document.getElementById("facturaPreview")?.scrollIntoView?.({behavior:"smooth",block:"start"})}
  }catch(e){if(vigente())alert(e.message||"No se pudo abrir el registro. Actualiza el centro.")}
@@ -3494,4 +3503,226 @@ function volverFichaClinicaAMR(pid,modulo){
  const nav=[...document.querySelectorAll("nav button")].find(x=>(x.getAttribute("onclick")||"").includes("showSection('pacientes'"));
  showSection("pacientes",nav);
  elFichaClinicaAMR(modulo)?.scrollIntoView?.({block:"start",behavior:"smooth"});
+}
+
+/* ===== Volantes privados por expediente y hoja de asistencia tras el alta ===== */
+let volanteMutuaAMR=null,hojaMutuaAMR=null;
+function contextoMutuaVigenteAMR(s){
+ if(!s||s.epoch!==accessEpoch||String(clinicaActiva?.id)!==String(s.cid)||!puedeAnamnesisAMR())return false;
+ const pid=document.getElementById("pacienteId")?.value||"",t=mutuaSeleccion();
+ return String(pid)===String(s.pid)&&!!t&&String(t.id)===String(s.tid)&&String(t.clinica_id)===String(s.cid)&&String(t.paciente_id)===String(s.pid);
+}
+function volanteVigenteAMR(s){return !!s&&s===volanteMutuaAMR&&contextoMutuaVigenteAMR(s)}
+function nombreVolanteAMR(nombre,tid){
+ const m=String(nombre).match(/^volante-([1-9][0-9]{0,17})-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|webp|pdf)$/);
+ return m&&m[1]===String(tid)?{ext:m[2],mime:Object.keys(formatosPruebaAMR).find(k=>formatosPruebaAMR[k]===m[2])}:null;
+}
+function revocarVolanteMutuaAMR(s){
+ if(!s)return;
+ if(s.imagen){s.imagen.removeAttribute?.("src");s.imagen.hidden=true}
+ if(s.url){URL.revokeObjectURL(s.url);s.url=null}
+}
+function limpiarVolanteMutuaAMR(){
+ const s=volanteMutuaAMR;volanteMutuaAMR=null;if(!s)return;
+ revocarVolanteMutuaAMR(s);s.input.value="";s.archivos=[];s.borrador=null;s.root.replaceChildren();s.root.remove?.();
+}
+function volantePendienteMutuaAMR(){const s=volanteMutuaAMR;return volanteVigenteAMR(s)&&(s.subiendo||!!s.input.files?.length)}
+function puedeSalirVolanteMutuaAMR(){
+ const s=volanteMutuaAMR;if(!volanteVigenteAMR(s))return true;
+ if(s.subiendo){alert("Espera a que termine la subida del volante.");return false}
+ return !s.input.files?.length||confirm("Hay un volante sin adjuntar. ¿Descartarlo y cambiar de expediente o paciente?");
+}
+function controlesVolanteMutuaAMR(s){
+ if(!volanteVigenteAMR(s))return;
+ const editable=mutuaPuedeEditar();
+ s.controles.hidden=!editable;s.input.disabled=!editable||s.subiendo||!s.cargado;
+ s.subir.disabled=!editable||s.subiendo||!s.cargado;s.actualizar.disabled=s.subiendo||s.cargando||s.abriendo;
+}
+function montarVolanteMutuaAMR(panel,t){
+ const slot=panel?.querySelector?.("#amrVolanteMutuaSlot");if(!slot){limpiarVolanteMutuaAMR();return}
+ if(!puedeAnamnesisAMR()||!Number.isSafeInteger(Number(t.id))||Number(t.id)<1){limpiarVolanteMutuaAMR();return}
+ const actual=volanteMutuaAMR;
+ if(volanteVigenteAMR(actual)){slot.append(actual.root);controlesVolanteMutuaAMR(actual);return}
+ limpiarVolanteMutuaAMR();
+ const s={cid:clinicaId(),pid:t.paciente_id,tid:t.id,epoch:accessEpoch,archivos:[],cargado:false,cargando:false,subiendo:false,abriendo:false,borrador:null,url:null};
+ if(!contextoMutuaVigenteAMR(s))return;
+ const root=document.createElement("section");root.className="amr-centro-mutua";root.style.cssText="margin:14px 0;padding:14px;border:1px solid #8da99e;border-radius:14px;min-width:0";
+ const title=document.createElement("h4");title.textContent="Volante de Fraternidad";
+ const note=document.createElement("p");note.className="amr-report-note";note.textContent="Documentos de este expediente. JPG, PNG, WebP o PDF · máximo 6 MB por archivo.";
+ const controles=document.createElement("div");controles.className="form";
+ const label=document.createElement("label");label.textContent="Añadir volante";const input=document.createElement("input");input.type="file";input.accept="image/jpeg,image/png,image/webp,application/pdf";label.append(input);
+ const subir=document.createElement("button");subir.type="button";subir.className="btn";subir.textContent="Adjuntar volante";subir.onclick=()=>subirVolanteMutuaAMR(s);
+ controles.append(label,subir);
+ const actualizar=document.createElement("button");actualizar.type="button";actualizar.className="btn light";actualizar.textContent="Actualizar volantes";actualizar.onclick=()=>cargarVolantesMutuaAMR(s);
+ const aviso=document.createElement("p");aviso.setAttribute("role","status");aviso.setAttribute("aria-live","polite");aviso.className="amr-report-note";
+ const lista=document.createElement("div");lista.className="amr-pendientes-list";
+ const imagen=document.createElement("img");imagen.alt="Vista del volante privado";imagen.hidden=true;imagen.style.cssText="max-width:100%;max-height:70vh;object-fit:contain;display:block;margin:10px auto";
+ root.append(title,note,controles,actualizar,aviso,lista,imagen);Object.assign(s,{root,controles,input,subir,actualizar,aviso,lista,imagen});
+ volanteMutuaAMR=s;slot.append(root);controlesVolanteMutuaAMR(s);cargarVolantesMutuaAMR(s);
+}
+async function cargarVolantesMutuaAMR(s,informar=true){
+ if(!volanteVigenteAMR(s)||s.cargando)return false;
+ s.cargando=true;s.cargado=false;controlesVolanteMutuaAMR(s);
+ if(informar)s.aviso.textContent="Consultando volantes del expediente…";
+ try{
+  const archivos=[];let offset=0;
+  for(;;){
+   const r=await sb.storage.from(bucketPruebasAMR).list(carpetaPruebaAMR(s),{limit:100,offset,sortBy:{column:"name",order:"asc"}});
+   if(!volanteVigenteAMR(s))return false;if(r.error)throw r.error;
+   const lote=r.data||[];archivos.push(...lote.filter(x=>x.id&&nombreVolanteAMR(x.name,s.tid)));
+   if(lote.length<100)break;offset+=lote.length;
+  }
+  s.archivos=[...new Map(archivos.map(x=>[x.name,x])).values()].sort((a,b)=>String(b.created_at||"").localeCompare(String(a.created_at||""))||a.name.localeCompare(b.name));s.cargado=true;
+  mostrarVolantesMutuaAMR(s);
+  if(informar)s.aviso.textContent=s.archivos.length?s.archivos.length+" volante(s) archivado(s).":"Sin volantes adjuntos a este expediente.";
+  return true;
+ }catch(e){if(volanteVigenteAMR(s)){revocarVolanteMutuaAMR(s);s.archivos=[];s.lista.replaceChildren();s.aviso.textContent="No se pudieron consultar los volantes. Actualiza el listado e inténtalo de nuevo."}return false}
+ finally{if(volanteVigenteAMR(s)){s.cargando=false;controlesVolanteMutuaAMR(s)}}
+}
+function mostrarVolantesMutuaAMR(s){
+ if(!volanteVigenteAMR(s))return;s.lista.replaceChildren();
+ for(const a of s.archivos){
+  const n=nombreVolanteAMR(a.name,s.tid);if(!n)continue;
+  const item=document.createElement("div");item.className="amr-pendientes-item";
+  const info=document.createElement("div");info.className="amr-pendientes-info";
+  const b=document.createElement("b");b.textContent="Volante · "+n.ext.toUpperCase();
+  const fecha=document.createElement("small");fecha.textContent=(a.created_at?String(a.created_at).slice(0,10):"Fecha sin verificar")+" · "+a.name.slice(-11,-4);info.append(b,fecha);
+  const acciones=document.createElement("div");acciones.className="amr-pendientes-actions";
+  if(n.ext!=="pdf"){const b=document.createElement("button");b.type="button";b.className="btn light";b.textContent="Ver foto";b.onclick=()=>abrirVolanteMutuaAMR(s,a.name,true);acciones.append(b)}
+  const bajar=document.createElement("button");bajar.type="button";bajar.className="btn light";bajar.textContent="Descargar";bajar.onclick=()=>abrirVolanteMutuaAMR(s,a.name,false);acciones.append(bajar);
+  item.append(info,acciones);s.lista.append(item);
+ }
+}
+async function subirVolanteMutuaAMR(s){
+ if(!volanteVigenteAMR(s)||!mutuaPuedeEditar()||!s.cargado||s.subiendo||s.cargando||s.abriendo)return;
+ const file=s.input.files?.[0];s.subiendo=true;controlesVolanteMutuaAMR(s);s.aviso.textContent="Comprobando el volante…";
+ try{
+  const ext=await comprobarArchivoPruebaAMR(file);if(!volanteVigenteAMR(s))return;
+  if(!s.borrador||s.borrador.file!==file)s.borrador={file,name:"volante-"+s.tid+"-"+crypto.randomUUID()+"."+ext};
+  const name=s.borrador.name,path=carpetaPruebaAMR(s)+"/"+name;
+  if(!nombreVolanteAMR(name,s.tid))throw Error("Nombre de archivo no válido.");
+  s.aviso.textContent="Subiendo el volante de forma privada…";
+  const r=await sb.storage.from(bucketPruebasAMR).upload(path,file,{contentType:file.type,cacheControl:"0",upsert:false});
+  if(!volanteVigenteAMR(s))return;
+  if(r.error||r.data?.path!==path){
+   const ok=await cargarVolantesMutuaAMR(s,false);if(!volanteVigenteAMR(s))return;
+   if(!ok||!s.archivos.some(a=>a.name===name&&Number(a.metadata?.size)===file.size))throw Error("No se confirmó la subida. Comprueba el listado antes de reintentar con el mismo archivo.");
+  }
+  s.borrador=null;s.input.value="";
+  const ok=await cargarVolantesMutuaAMR(s,false);
+  if(volanteVigenteAMR(s))s.aviso.textContent=ok?"Volante guardado en este expediente.":"Volante adjuntado; actualiza el listado para consultarlo.";
+ }catch(e){if(volanteVigenteAMR(s))s.aviso.textContent=e.message||"No se pudo confirmar la subida."}
+ finally{if(volanteVigenteAMR(s)){s.subiendo=false;controlesVolanteMutuaAMR(s)}}
+}
+async function abrirVolanteMutuaAMR(s,nombre,ver){
+ const n=nombreVolanteAMR(nombre,s?.tid);
+ if(!volanteVigenteAMR(s)||!s.cargado||!n||!s.archivos.some(a=>a.name===nombre)||s.abriendo||s.subiendo)return;
+ s.abriendo=true;revocarVolanteMutuaAMR(s);controlesVolanteMutuaAMR(s);s.aviso.textContent="Abriendo volante privado…";
+ try{
+  const r=await sb.storage.from(bucketPruebasAMR).download(carpetaPruebaAMR(s)+"/"+nombre);
+  if(!volanteVigenteAMR(s))return;if(r.error||!r.data)throw Error("No se pudo abrir el archivo.");
+  await comprobarArchivoPruebaAMR(r.data,n.mime);if(!volanteVigenteAMR(s))return;
+  const url=URL.createObjectURL(new Blob([r.data],{type:n.mime}));
+  if(ver&&n.ext!=="pdf"){s.url=url;s.imagen.src=url;s.imagen.hidden=false;s.aviso.textContent="Volante abierto en la ficha."}
+  else{const link=document.createElement("a");link.href=url;link.download="AMR-"+nombre;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);s.aviso.textContent="Volante descargado. Custodia la copia fuera de AMR."}
+ }catch(e){if(volanteVigenteAMR(s))s.aviso.textContent="No se pudo abrir el volante. Actualiza el listado y vuelve a intentarlo."}
+ finally{if(volanteVigenteAMR(s)){s.abriendo=false;controlesVolanteMutuaAMR(s)}}
+}
+function fechaHojaMutuaValidaAMR(s){
+ if(typeof s!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(s)||s<"1900-01-01")return false;
+ const d=new Date(s+"T12:00:00Z");return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===s;
+}
+function prepararHojaMutuaAMR(t,p,rows,cid,clinica){
+ if(!t||!p||t.estado!=="alta"||!fechaHojaMutuaValidaAMR(t.fecha_alta)||String(t.clinica_id)!==String(cid)||String(p.clinica_id)!==String(cid)||String(t.paciente_id)!==String(p.id)||!String(t.expediente||"").trim()||!String(p.nombre||"").trim())throw Error("El expediente de alta o el paciente no se han confirmado.");
+ const sesiones=[],ids=new Set();
+ for(const c of rows){
+  if(String(c.clinica_id)!==String(cid)||String(c.paciente_id)!==String(p.id)||String(c.tratamiento_mutua_id)!==String(t.id)||!Number.isSafeInteger(Number(c.id))||Number(c.id)<1||ids.has(String(c.id)))throw Error("Hay sesiones de otro expediente o duplicadas. Actualiza y revisa.");
+  ids.add(String(c.id));if(c.estado!=="Realizada")continue;
+  if(!fechaHojaMutuaValidaAMR(c.fecha)||c.fecha>t.fecha_alta)throw Error("Hay una sesión con fecha no válida o posterior al alta. Revisa el expediente.");
+  sesiones.push({id:c.id,fecha:c.fecha,hora:String(c.hora||"")});
+ }
+ if(!sesiones.length)throw Error("No hay sesiones realizadas para esta hoja.");
+ sesiones.sort((a,b)=>a.fecha.localeCompare(b.fecha)||a.hora.localeCompare(b.hora)||Number(a.id)-Number(b.id));
+ return {clinica:String(clinica||"AMR Clínicas de Fisioterapia"),paciente:String(p.nombre),expediente:String(t.expediente),alta:t.fecha_alta,sesiones};
+}
+function pdfHojaMutuaAMR(r){
+ const W=595.28,H=841.89,M=34,A=W-2*M,teal="0.05 0.39 0.40",ink="0.10 0.19 0.23",gray="0.74 0.79 0.81";
+ const pages=[],n=r.sesiones.length,total=Math.ceil(n/48);let ops=[];
+ // Standard WinAnsi text. Never silently replace unsupported characters in a patient's name.
+ const esc=value=>{
+  const s=String(value??"").normalize("NFC").replace(/[\r\n\t]/g," ").replace(/[\u2018\u2019]/g,"'").replace(/[\u201c\u201d]/g,'"').replace(/[\u2013\u2014]/g,"-");
+  if(/[^\x20-\xff]/.test(s))throw Error("Hay caracteres no compatibles con la fuente del PDF. Revisa el nombre o expediente.");
+  return s.replace(/([\\()])/g,"\\$1");
+ };
+ const width=(s,size)=>[...String(s)].reduce((w,c)=>w+("ilI.,:;'!|".includes(c)?0.27:"mwMW@%".includes(c)?0.84:c===" "?0.278:/[0-9]/.test(c)?0.556:/[A-ZÁÉÍÓÚÑ]/.test(c)?0.68:0.53),0)*size;
+ const txt=(v,x,y,size=10,bold=false,color=ink)=>ops.push("BT /"+(bold?"F2":"F1")+" "+size+" Tf "+color+" rg "+x.toFixed(2)+" "+(H-y).toFixed(2)+" Td ("+esc(v)+") Tj ET");
+ function fit(v,x,y,max,size=12,bold=false,color=ink){
+  const raw=String(v??"").replace(/[\r\n\t]/g," "),w=width(raw,size)*(bold?1.08:1);const fs=Math.min(size,Math.floor(size*max/Math.max(1,w)*10)/10);
+  if(fs<7)throw Error("El nombre o expediente es demasiado largo para la hoja. Revisa los datos.");
+  txt(raw,x,y,fs,bold,color);
+ }
+ const rect=(x,y,w,h,fill)=>ops.push(fill+" rg "+x.toFixed(2)+" "+(H-y-h).toFixed(2)+" "+w.toFixed(2)+" "+h.toFixed(2)+" re f");
+ const line=(x,y,x2,y2)=>ops.push(gray+" RG 0.6 w "+x.toFixed(2)+" "+(H-y).toFixed(2)+" m "+x2.toFixed(2)+" "+(H-y2).toFixed(2)+" l S");
+ const caja=(x,y,w,h)=>ops.push(gray+" RG 0.6 w "+x.toFixed(2)+" "+(H-y-h).toFixed(2)+" "+w.toFixed(2)+" "+h.toFixed(2)+" re S");
+ for(let pg=0;pg<total;pg++){
+  const rows=r.sesiones.slice(pg*48,(pg+1)*48),dos=rows.length>24;
+  rect(0,0,W,7,teal);fit(r.clinica,M,34,A,12,true,teal);
+  txt("Hoja de firmas de asistencia",M,66,23,true);txt("FRATERNIDAD-MUPRESPA",M,87,12,true,teal);line(M,98,W-M,98);
+  txt("PACIENTE",M,121,9,true,teal);fit(r.paciente,M,140,A,13,true);
+  txt("EXPEDIENTE",M,158,9,true,teal);fit(r.expediente,M,176,A,12);
+  txt("Fecha de alta: "+fechaFactura(r.alta),M,197,11,true);txt("Sesiones realizadas: "+n,W-M-164,197,11,true);
+  const colW=dos?(A-12)/2:A,numW=dos?28:40,fechaW=dos?80:120;
+  const grupos=dos?[rows.slice(0,24),rows.slice(24)]:[rows];
+  const maxRows=Math.max(...grupos.map(x=>x.length)),rowH=Math.min(34,Math.floor(550/maxRows));
+  grupos.forEach((g,j)=>{
+   const x=M+j*(colW+12),y=215,head=25;
+   rect(x,y,colW,head,teal);txt("N.º",x+7,y+16,10,true,"1 1 1");txt("Fecha",x+numW+7,y+16,10,true,"1 1 1");txt("Firma del paciente",x+numW+fechaW+7,y+16,10,true,"1 1 1");
+   for(let i=0;i<g.length;i++){
+    const yy=y+head+i*rowH;const num=pg*48+j*24+i+1;
+    txt(String(num),x+7,yy+rowH/2+3,10);txt(fechaFactura(g[i].fecha),x+numW+7,yy+rowH/2+3,11);
+    caja(x,yy,colW,rowH);line(x+numW,yy,x+numW,yy+rowH);line(x+numW+fechaW,yy,x+numW+fechaW,yy+rowH);
+   }
+  });
+  line(M,805,W-M,805);txt("Firmar en la fila de cada sesión. Casillas para firma manuscrita.",M,819,8.5);txt("Página "+(pg+1)+" / "+total,W-M-67,819,8.5);
+  pages.push(ops.join("\n"));ops=[];
+ }
+ const objects=[null,"<< /Type /Catalog /Pages 2 0 R >>",null,"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>","<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"],kids=[];
+ for(const stream of pages){const pid=objects.length,sid=pid+1;kids.push(pid+" 0 R");objects.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 "+W+" "+H+"] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents "+sid+" 0 R >>","<< /Length "+stream.length+" >>\nstream\n"+stream+"\nendstream")}
+ objects[2]="<< /Type /Pages /Kids ["+kids.join(" ")+"] /Count "+pages.length+" >>";let out="%PDF-1.4\n%\xe2\xe3\xcf\xd3\n";const offsets=[0];
+ for(let k=1;k<objects.length;k++){offsets[k]=out.length;out+=k+" 0 obj\n"+objects[k]+"\nendobj\n"}
+ const xref=out.length;out+="xref\n0 "+objects.length+"\n0000000000 65535 f \n";
+ for(let k=1;k<objects.length;k++)out+=String(offsets[k]).padStart(10,"0")+" 00000 n \n";
+ out+="trailer\n<< /Size "+objects.length+" /Root 1 0 R >>\nstartxref\n"+xref+"\n%%EOF\n";return Uint8Array.from(out,c=>c.charCodeAt(0));
+}
+async function descargarHojaMutuaAMR(){
+ const t=mutuaSeleccion();if(!puedeAnamnesisAMR()||!t||t.estado!=="alta")return;
+ if(hojaMutuaAMR&&contextoMutuaVigenteAMR(hojaMutuaAMR))return;
+ const s={cid:clinicaId(),pid:t.paciente_id,tid:t.id,epoch:accessEpoch};hojaMutuaAMR=s;
+ const vigente=()=>s===hojaMutuaAMR&&contextoMutuaVigenteAMR(s);
+ const estado=texto=>{if(vigente()){const e=document.getElementById("amrMutuaHojaEstado");if(e)e.textContent=texto}};
+ const bloquear=v=>{if(vigente()){const e=document.getElementById("amrMutuaHojaFirmas");if(e)e.disabled=v}};
+ bloquear(true);estado("Consultando las fechas realizadas…");
+ try{
+  const [exp,p]=await Promise.all([
+   sb.from("tratamientos_mutua").select("id,clinica_id,paciente_id,expediente,estado,fecha_alta").eq("clinica_id",s.cid).eq("paciente_id",s.pid).eq("id",s.tid).single(),
+   sb.from("pacientes").select("id,clinica_id,nombre").eq("clinica_id",s.cid).eq("id",s.pid).single()
+  ]);
+  if(!vigente())return;
+  if(exp.error||p.error||String(exp.data?.id)!==String(s.tid)||String(p.data?.id)!==String(s.pid))throw Error("No se pudo confirmar el expediente de alta.");
+  const sesiones=[];let last=null;
+  for(;;){
+   if(!vigente())return;
+   let q=sb.from("citas").select("id,clinica_id,paciente_id,tratamiento_mutua_id,fecha,hora,estado").eq("clinica_id",s.cid).eq("paciente_id",s.pid).eq("tratamiento_mutua_id",s.tid).eq("estado","Realizada");
+   if(last!==null)q=q.gt("id",last);
+   const r=await q.order("id",{ascending:true}).limit(150);if(!vigente())return;if(r.error)throw r.error;
+   const lote=r.data||[];if(!lote.length)break;sesiones.push(...lote);
+   const siguiente=lote.at(-1)?.id;if(siguiente==null||siguiente===last)throw Error("No se completó el listado de sesiones.");last=siguiente;
+  }
+  const hoja=prepararHojaMutuaAMR(exp.data,p.data,sesiones,s.cid,clinicaActiva?.nombre);
+  const pdf=pdfHojaMutuaAMR(hoja);if(!vigente())return;
+  const url=URL.createObjectURL(new Blob([pdf],{type:"application/pdf"})),link=document.createElement("a");link.href=url;link.download="AMR-hoja-asistencia-"+s.tid+".pdf";
+  document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
+  estado("Hoja de "+hoja.sesiones.length+" sesiones generada. Revisa las descargas."+ (hoja.sesiones.length>48?" Se ha repartido en varios folios para poder firmar cómodamente.":" Un folio A4."));
+ }catch(e){estado("No se pudo generar la hoja: "+(e.message||"error de conexión"))}
+ finally{if(vigente()){bloquear(false);hojaMutuaAMR=null}}
 }
