@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'amr-pro-';
-const CACHE_NAME = `${CACHE_PREFIX}v21`;
+const CACHE_NAME = `${CACHE_PREFIX}v22`;
 const ASSETS = [
   './',
   './index.html',
