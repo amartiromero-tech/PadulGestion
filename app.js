@@ -1,9 +1,11 @@
 let accessEpoch=0;
+let filtrosCalendario={busqueda:'',tipo:'todos',estado:'todos'};
 let festivosOficiales=[],bloqueosAgenda=[],festivosCargados=false,bloqueosCargados=false,guardandoBloqueo=false;
 let tratamientosMutua=[],mutuaSeleccionada=null,mutuaPlan=null,guardandoMutua=false;
 const rolesPermitidos=["admin","fisio","recepcion","supervisor"];
 function limpiarAcceso(){
  accessEpoch++;
+ filtrosCalendario={busqueda:'',tipo:'todos',estado:'todos'};document.getElementById('amrFiltrosInicio')?.remove();document.getElementById('amrFiltrosAgenda')?.remove();
  festivosOficiales=[];bloqueosAgenda=[];festivosCargados=false;bloqueosCargados=false;const cierrePanel=document.getElementById('amrCierresAgenda');if(cierrePanel){cierrePanel.open=false;cierrePanel.hidden=true;document.getElementById('amrBloqueosContenido')?.replaceChildren();}document.getElementById('amrAgendaCalendar')?.replaceChildren();document.getElementById('amrLeyendaInicio')?.replaceChildren();document.getElementById('amrLeyendaAgenda')?.replaceChildren();
  tratamientosMutua=[];mutuaSeleccionada=null;mutuaPlan=null;const mutua=document.getElementById('amrMutuaPanel');if(mutua){mutua.replaceChildren();mutua.hidden=true;}const tipo=document.getElementById('amrTipoPacienteBox');if(tipo)tipo.hidden=true;
  renderSesionesPaciente(null);
@@ -300,15 +302,71 @@ function leyendaCalendario(cal,id){
  const items=[["privado","Privado"],["fraternidad","Fraternidad"],...(esRecepcion()?[["realizada","Realizada"]]:[["pagada","Realizada y pagada"],["pendiente-pago","Realizada pendiente de pago"],["sin-verificar","Pago sin verificar"]]),["cerrado","Horario cerrado"],["festivo","Festivo"]];
  legend.innerHTML=items.map(([clase,label])=>`<span class="calendar-legend-item"><i class="calendar-legend-dot event--${clase}" aria-hidden="true"></i>${label}</span>`).join("");
 }
+/* ===== Buscar y filtrar citas sin confundir ocupación con disponibilidad ===== */
+function textoBusquedaAgenda(value){return String(value??"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim()}
+function estadosFiltroAgenda(){
+ const opciones=[["todos","Todos los estados"],["Confirmada","Confirmadas"],["Pendiente","Pendientes de confirmar"],["Realizada","Realizadas"]];
+ if(["admin","fisio","supervisor"].includes(rolActual()))opciones.push(["pagada","Realizadas y pagadas"],["pendiente-pago","Realizadas pendientes de pago"],["sin-verificar","Realizadas · pago sin verificar"]);
+ return opciones;
+}
+function filtrosAgendaActivos(){return !!(textoBusquedaAgenda(filtrosCalendario.busqueda)||filtrosCalendario.tipo!=="todos"||filtrosCalendario.estado!=="todos")}
+function coincideFiltroAgenda(c){
+ if(c.estado==="Cancelada")return false;
+ const p=paciente(c.paciente_id),v=aspectoCitaCalendario(c,p),tokens=textoBusquedaAgenda(filtrosCalendario.busqueda).split(/\s+/).filter(Boolean);
+ if(tokens.some(t=>!textoBusquedaAgenda(p.nombre).includes(t)))return false;
+ if(filtrosCalendario.tipo!=="todos"&&v.tipo!==filtrosCalendario.tipo)return false;
+ const estado=filtrosCalendario.estado;
+ if(!estadosFiltroAgenda().some(([value])=>value===estado))return true;
+ return estado==="todos"||c.estado===estado||v.clase===estado;
+}
+function cambiarFiltroAgenda(campo,valor){
+ if(campo==="busqueda")filtrosCalendario.busqueda=String(valor||"").slice(0,120);
+ else if(campo==="tipo"&&["todos","privado","fraternidad","sin-clasificar"].includes(valor))filtrosCalendario.tipo=valor;
+ else if(campo==="estado"&&estadosFiltroAgenda().some(([v])=>v===valor))filtrosCalendario.estado=valor;
+ else return;
+ renderCalendar();
+}
+function limpiarFiltrosCalendario(){
+ filtrosCalendario={busqueda:"",tipo:"todos",estado:"todos"};renderCalendar();
+}
+function irProximaCoincidenciaAgenda(){
+ if(!filtrosAgendaActivos())return;
+ const hoy=localISO(new Date()),c=citas.filter(c=>c.fecha&&c.fecha>=hoy&&coincideFiltroAgenda(c)&&/^([01]\d|2[0-3]):/.test(String(c.hora||""))).sort((a,b)=>(a.fecha+a.hora).localeCompare(b.fecha+b.hora))[0];
+ if(!c){alert("No hay próximas citas que coincidan con los filtros.");return}
+ const a=monday(new Date()),b=monday(new Date(c.fecha+"T12:00:00"));
+ const serial=d=>Date.UTC(d.getFullYear(),d.getMonth(),d.getDate());
+ weekOffset=Math.round((serial(b)-serial(a))/604800000);renderCalendar();
+}
+function renderFiltrosCalendario(cal,id,visibles,total){
+ const wrap=cal?.parentElement;if(!wrap||!wrap.parentElement)return;
+ let panel=document.getElementById(id);
+ if(!panel){panel=document.createElement("div");panel.id=id;panel.className="calendar-filters";panel.setAttribute("aria-label","Filtros del calendario");
+  panel.innerHTML='<div class="calendar-filter-controls"><label>Buscar paciente<input type="search" autocomplete="off" maxlength="120" data-filter="busqueda" placeholder="Nombre o apellidos" oninput="cambiarFiltroAgenda(\'busqueda\',this.value)"></label><label>Tipo de paciente<select data-filter="tipo" onchange="cambiarFiltroAgenda(\'tipo\',this.value)"><option value="todos">Todos los pacientes</option><option value="privado">Privado</option><option value="fraternidad">Fraternidad</option><option value="sin-clasificar">Sin clasificar</option></select></label><label>Estado<select data-filter="estado" onchange="cambiarFiltroAgenda(\'estado\',this.value)"></select></label><button type="button" class="btn light calendar-filter-next" onclick="irProximaCoincidenciaAgenda()">Ir a próxima</button><button type="button" class="btn ghost calendar-filter-clear" onclick="limpiarFiltrosCalendario()">Limpiar</button></div><p class="calendar-filter-count" role="status" aria-live="polite"></p>';
+  const legend=document.getElementById(id==="amrFiltrosInicio"?"amrLeyendaInicio":"amrLeyendaAgenda");wrap.parentElement.insertBefore(panel,legend||wrap);
+ }
+ const estados=estadosFiltroAgenda(),estado=panel.querySelector('[data-filter="estado"]'),firma=estados.map(e=>e[0]).join("|");
+ if(estado.dataset.opciones!==firma){estado.innerHTML=estados.map(([v,n])=>'<option value="'+v+'">'+n+'</option>').join("");estado.dataset.opciones=firma}
+ for(const campo of ["busqueda","tipo","estado"]){const el=panel.querySelector('[data-filter="'+campo+'"]');if(el&&el.value!==filtrosCalendario[campo])el.value=filtrosCalendario[campo]}
+ const activos=filtrosAgendaActivos();
+ panel.querySelector(".calendar-filter-next").disabled=!activos;
+ panel.querySelector(".calendar-filter-clear").disabled=!activos;
+ panel.querySelector(".calendar-filter-count").textContent=activos?visibles+" de "+total+" citas en la semana"+(visibles<total?" · Las citas ocultas siguen ocupando su horario.":""):total+" citas en la semana";
+}
 function renderCalendar(){
  const start=monday(addDays(new Date(),weekOffset*7)); const days=[0,1,2,3,4,5,6].map(i=>addDays(start,i));
  weekLabel.textContent=`${days[0].toLocaleDateString("es-ES",{day:"2-digit",month:"short"})} - ${days[6].toLocaleDateString("es-ES",{day:"2-digit",month:"short",year:"numeric"})}`;
  const agendaWeek=document.getElementById("amrAgendaWeek");if(agendaWeek)agendaWeek.textContent=weekLabel.textContent;
- const hours=[]; for(let h=8;h<=20;h++)hours.push(String(h).padStart(2,"0")+":00");
+ // Only statuses visible to the current role may filter.
+ if(!estadosFiltroAgenda().some(([v])=>v===filtrosCalendario.estado))filtrosCalendario.estado="todos";
+ const hours=[];let minHora=8,maxHora=20;
+ const mapaHuecos=new Map(),diasSet=new Set(days.map(localISO));
+ for(const c of citas){if(c.estado==="Cancelada"||!diasSet.has(c.fecha))continue;const hora=String(c.hora||"").slice(0,2);if(!/^([01]\d|2[0-3])$/.test(hora))continue;minHora=Math.min(minHora,Number(hora));maxHora=Math.max(maxHora,Number(hora));const key=c.fecha+"|"+hora;if(!mapaHuecos.has(key))mapaHuecos.set(key,[]);mapaHuecos.get(key).push(c)}
+ for(let h=minHora;h<=maxHora;h++)hours.push(String(h).padStart(2,"0")+":00");
+ let total=0,visibles=0;
  let out='<div class="calHead"></div>'; const today=localISO(new Date());
  days.forEach(d=>{const iso=localISO(d),fs=festivosDia(iso),bs=bloqueosDia(iso),full=bs.some(b=>!b.desde);const labels=[...fs.map(f=>f.nombre),...bs.map(b=>"Cerrado: "+etiquetaBloqueo(b)),...(!anioFestivosCompleto(iso.slice(0,4))?["Festivos sin actualizar"]:[])];out+=`<div class="calHead ${iso===today?'today':''}" style="${full?'background:#e4e8ec;color:#405263;':fs.length?'background:#fce6e5;color:#8f2d2d;':bs.length?'background:#eef1f4;color:#405263;':''}"><button type="button" title="Ver cierres de este día" onclick="abrirBloqueoAgenda('${iso}')" style="background:none;color:inherit;border:0;padding:0;cursor:pointer;font:inherit">${d.toLocaleDateString("es-ES",{weekday:"short",day:"2-digit",month:"short"})}</button><small>${iso}</small>${labels.map(x=>'<small style="white-space:normal;font-weight:650">'+escapeFactura(x)+'</small>').join('')}</div>`});
- hours.forEach(h=>{out+=`<div class="time">${h}</div>`; days.forEach(d=>{const iso=localISO(d),fs=festivosDia(iso),b=bloqueoCelda(iso,h);const arr=citas.filter(c=>c.estado!=="Cancelada"&&c.fecha===iso&&String(c.hora||"").slice(0,2)===h.slice(0,2));out+=`<div class="cell" style="${b?'background:repeating-linear-gradient(135deg,#dce1e699,#dce1e699 7px,#f7f8f999 7px,#f7f8f999 14px);':fs.length?'background:#fce6e566;':''}" onclick="abrirCeldaAgenda('${iso}','${h}')">`;if(b&&!arr.length)out+=`<small style="color:#405263;font-weight:600">${escapeFactura(b.desde?etiquetaBloqueo(b):"Cerrado")}</small>`;arr.forEach(c=>{const p=paciente(c.paciente_id),v=aspectoCitaCalendario(c,p);out+=`<div class="event event--${v.clase}" onclick="event.stopPropagation();editarCitaCalendario(${Number(c.id)})"><b>${escapeFactura(c.hora)} · ${escapeFactura(p.nombre||'Paciente')}</b><div class="event-type event-type--${v.tipo}">${v.tipoEtiqueta}</div><span class="event-status">${v.estado}</span><span class="event-reason">${escapeFactura(c.motivo||'Tratamiento')}</span>${accionesCitaCalendario(c)}</div>`});out+='</div>'})});
- weeklyCalendar.innerHTML=out;leyendaCalendario(weeklyCalendar,"amrLeyendaInicio");const ag=document.getElementById('amrAgendaCalendar');if(ag){ag.innerHTML=out;leyendaCalendario(ag,"amrLeyendaAgenda")}
+ hours.forEach(h=>{out+=`<div class="time">${h}</div>`; days.forEach(d=>{const iso=localISO(d),fs=festivosDia(iso),b=bloqueoCelda(iso,h);const todas=mapaHuecos.get(iso+"|"+h.slice(0,2))||[],arr=todas.filter(coincideFiltroAgenda),ocultas=todas.length-arr.length;total+=todas.length;visibles+=arr.length;out+=`<div class="cell${ocultas?' cell-occupied-filtered':''}" style="${b?'background:repeating-linear-gradient(135deg,#dce1e699,#dce1e699 7px,#f7f8f999 7px,#f7f8f999 14px);':fs.length?'background:#fce6e566;':''}" onclick="${ocultas?'limpiarFiltrosCalendario()':"abrirCeldaAgenda('"+iso+"','"+h+"')"}">`;if(b&&!arr.length)out+=`<small style="color:#405263;font-weight:600">${escapeFactura(b.desde?etiquetaBloqueo(b):"Cerrado")}</small>`;if(ocultas)out+=`<button type="button" class="calendar-hidden-event" onclick="event.stopPropagation();limpiarFiltrosCalendario()" title="Mostrar todas las citas">↳ ${ocultas} cita${ocultas===1?"":"s"} oculta${ocultas===1?"":"s"}<small>Hueco ocupado</small></button>`;arr.forEach(c=>{const p=paciente(c.paciente_id),v=aspectoCitaCalendario(c,p);out+=`<div class="event event--${v.clase}" onclick="event.stopPropagation();editarCitaCalendario(${Number(c.id)})"><b>${escapeFactura(c.hora)} · ${escapeFactura(p.nombre||'Paciente')}</b><div class="event-type event-type--${v.tipo}">${v.tipoEtiqueta}</div><span class="event-status">${v.estado}</span><span class="event-reason">${escapeFactura(c.motivo||'Tratamiento')}</span>${accionesCitaCalendario(c)}</div>`});out+='</div>'})});
+ weeklyCalendar.innerHTML=out;leyendaCalendario(weeklyCalendar,"amrLeyendaInicio");renderFiltrosCalendario(weeklyCalendar,"amrFiltrosInicio",visibles,total);const ag=document.getElementById('amrAgendaCalendar');if(ag){ag.innerHTML=out;leyendaCalendario(ag,"amrLeyendaAgenda");renderFiltrosCalendario(ag,"amrFiltrosAgenda",visibles,total)}
 }
 function renderToday(){const today=selectedDate; const arr=citas.filter(c=>c.estado!=="Cancelada"&&c.fecha===today).sort((a,b)=>String(a.hora).localeCompare(String(b.hora))); todayList.innerHTML=[...festivosDia(today).map(f=>"Festivo: "+f.nombre),...bloqueosDia(today).map(b=>"Cierre: "+etiquetaBloqueo(b)+" · "+b.motivo)].map(s=>`<div class="item" style="background:#fce6e5;color:#743b45">${escapeFactura(s)}</div>`).join("")+(arr.map(c=>citaItem(c)).join("")||"<p>No hay citas.</p>")}
 function estadoSesion(c){
