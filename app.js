@@ -615,7 +615,7 @@ function editPaciente(id){
 let guardandoPaciente=false;
 async function savePaciente(){
   if(guardandoPaciente)return;
-  const id=pacienteId.value;
+  const id=pacienteId.value,epoch=accessEpoch;
   const data={
     nombre:pacNombre.value.trim(),
     telefono:pacTelefono.value,
@@ -651,15 +651,17 @@ async function savePaciente(){
 
   if(r.error)throw r.error;if(!r.data?.id)throw new Error("No se confirmó el paciente.");
   }catch(e){
-    alert("Error guardando paciente: "+e.message);
+    if(epoch===accessEpoch)alert("Error guardando paciente: "+e.message);
     return;
   }finally{
     guardandoPaciente=false;
   }
 
+  if(epoch!==accessEpoch)return;
   newPaciente();
 
-  await loadCloud();
+  try{await loadCloud()}catch(e){if(epoch===accessEpoch)alert("Paciente guardado, pero no se pudo recargar la lista. Recarga la página antes de volver a guardarlo: "+e.message);return;}
+  if(epoch!==accessEpoch)return;
   alert(data.tipo_paciente==="fraternidad"?"Paciente guardado. Ábrelo en el listado para crear o gestionar su expediente.":"Paciente guardado");
 }
 async function deletePaciente(id){alert("El borrado de pacientes está deshabilitado para conservar su historial.");}
