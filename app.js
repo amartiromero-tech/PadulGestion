@@ -6,7 +6,7 @@ let tratamientosMutua=[],mutuaSeleccionada=null,mutuaPlan=null,guardandoMutua=fa
 const rolesPermitidos=["admin","fisio","recepcion","supervisor"];
 function limpiarAcceso(){
  accessEpoch++;
- limpiarPanelCobrosAMR(true);limpiarCentroMutuaAMR(true);limpiarCierreDiarioAMR(true);
+ limpiarPanelCobrosAMR(true);limpiarCentroMutuaAMR(true);limpiarCierreDiarioAMR(true);limpiarRevisionAsistenciaAMR(true);
  revisionResumenMensual++;resumenMensualEnCurso=false;document.getElementById('amrResumenMensual')?.remove();document.getElementById('amrResumenInicio')?.remove();
  filtrosCalendario={busqueda:'',tipo:'todos',estado:'todos'};document.getElementById('amrFiltrosInicio')?.remove();document.getElementById('amrFiltrosAgenda')?.remove();
  festivosOficiales=[];bloqueosAgenda=[];festivosCargados=false;bloqueosCargados=false;const cierrePanel=document.getElementById('amrCierresAgenda');if(cierrePanel){cierrePanel.open=false;cierrePanel.hidden=true;document.getElementById('amrBloqueosContenido')?.replaceChildren();}document.getElementById('amrAgendaCalendar')?.replaceChildren();document.getElementById('amrLeyendaInicio')?.replaceChildren();document.getElementById('amrLeyendaAgenda')?.replaceChildren();
@@ -167,7 +167,7 @@ async function loadCloud(){
  }
  pacientes=p.data||[];citas=c.data||[];consentimientos=co.data||[];firmasSesiones=fs.data||[];historias=h.data||[];facturas=f.data||[];
  usuariosClinica=u.data||[];logsSistema=l.data||[];tratamientosMutua=t.data||[];
- limpiarPanelCobrosAMR();limpiarCentroMutuaAMR();limpiarCierreDiarioAMR();
+ limpiarPanelCobrosAMR();limpiarCentroMutuaAMR();limpiarCierreDiarioAMR();limpiarRevisionAsistenciaAMR();
  festivosCargados=!fe.error;bloqueosCargados=!bl.error;festivosOficiales=fe.error?[]:(fe.data||[]);bloqueosAgenda=bl.error?[]:(bl.data||[]);
  selectedPacienteId=pacientes.some(p=>p.id==selectedPacienteId)?selectedPacienteId:(pacientes[0]?.id||null);
  render();aplicarPermisosVisuales();renderUsuariosClinica();renderLogsSistema();
@@ -184,7 +184,7 @@ function showSection(id, btn){
 }
 
 function render(){
- initResumenMensual();initPanelCobrosAMR();initCentroMutuaAMR();initCierreDiarioAMR();initCobrosAgenda();actualizarCobrosAgenda();initQuitarCita();actualizarQuitarCita();initAgendaBloqueos();renderBloqueosAgenda();initMutuaUI();renderMutuaPaciente();
+ initResumenMensual();initPanelCobrosAMR();initCentroMutuaAMR();initCierreDiarioAMR();initRevisionAsistenciaAMR();initCobrosAgenda();actualizarCobrosAgenda();initQuitarCita();actualizarQuitarCita();initAgendaBloqueos();renderBloqueosAgenda();initMutuaUI();renderMutuaPaciente();
  renderSesionesPaciente(document.getElementById("pacienteId")?.value);
  fillSelects(); renderDashboard(); renderCalendar(); renderToday(); renderCitas(); renderPacientes(); renderLegalHistory(); loadHistoriaToForm(); renderFacturas();
 }
@@ -505,7 +505,7 @@ async function saveCita(){
      r=await sb.rpc("amr_recepcion_citas",{p_clinica_id:clinicaId(),p_accion:id?"modificar":"crear",p_datos:{...allowed,...(id?{id:Number(id)}:{})}});
    }else{
      let query=id?sb.from("citas").update(data).eq("id",Number(id)).eq("clinica_id",clinicaId()):sb.from("citas").insert(withClinica(data));
-     if(id&&original){for(const key of ["estado","estado_pago","metodo_pago","fecha_pago"]){query=original[key]==null?query.is(key,null):query.eq(key,original[key]);}}
+     if(id&&original){for(const key of ["estado","estado_pago","metodo_pago","fecha_pago","paciente_id","fecha","hora","precio","tratamiento_mutua_id"]){query=original[key]==null?query.is(key,null):query.eq(key,original[key]);}}
      r=await query.select("id").single();
    }
    if(r.error){
@@ -1171,10 +1171,10 @@ async function cargarUsuariosClinica(){
 }
 
 const seccionesRol={
- admin:["dashboard","agenda","pacientes","fraternidadSec","historia","legal","facturas","whatsappPro","iaClinica","configClinica","usuariosSec","auditoriaSec"],
- fisio:["dashboard","agenda","pacientes","historia","legal","whatsappPro","iaClinica"],
+ admin:["dashboard","agenda","revisionAsistenciaSec","pacientes","fraternidadSec","historia","legal","facturas","whatsappPro","iaClinica","configClinica","usuariosSec","auditoriaSec"],
+ fisio:["dashboard","agenda","revisionAsistenciaSec","pacientes","historia","legal","whatsappPro","iaClinica"],
  recepcion:["dashboard","agenda","pacientes","facturas","whatsappPro"],
- supervisor:["dashboard","agenda","pacientes","fraternidadSec","historia","legal","facturas","whatsappPro","iaClinica","auditoriaSec"]
+ supervisor:["dashboard","agenda","revisionAsistenciaSec","pacientes","fraternidadSec","historia","legal","facturas","whatsappPro","iaClinica","auditoriaSec"]
 };
 function puedeVerSeccion(id){return (seccionesRol[rolActual()]||[]).includes(id)}
 function aplicarPermisosVisuales(){
@@ -2138,4 +2138,184 @@ function descargarCierreDiarioAMR(){
   const link=document.createElement("a");link.href=url;link.download="AMR-cierre-diario-"+r.dia+".pdf";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
   if(estado)estado.textContent="PDF del "+r.titulo+" generado. Revisa las descargas.";
  }catch(e){if(estado)estado.textContent="No se pudo generar el PDF: "+e.message}
+}
+
+/* ===== Control de asistencia: revisar citas sin resolver, sin alterar registros automáticamente ===== */
+let revRevisionAsistenciaAMR=0,datosRevisionAsistenciaAMR=null,cargandoRevisionAsistenciaAMR=false,abriendoRevisionAsistenciaAMR=false,limiteRevisionAsistenciaAMR=30;
+function puedeRevisionAsistenciaAMR(){
+ return !!clinicaActiva&&["admin","fisio","supervisor"].includes(rolActual())&&puedeVerSeccion("revisionAsistenciaSec");
+}
+function horaMadridAsistenciaAMR(){
+ return new Intl.DateTimeFormat("es-ES",{timeZone:"Europe/Madrid",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(new Date());
+}
+function inicioRevisionAsistenciaAMR(hoy=hoyCierreAMR()){
+ const d=new Date(hoy+"T12:00:00Z");d.setUTCDate(d.getUTCDate()-29);return d.toISOString().slice(0,10);
+}
+function limitesRevisionAsistenciaAMR(desde,hasta){
+ validarDiaCierreAMR(hasta);
+ if(desde){validarDiaCierreAMR(desde);if(desde>hasta)throw Error("La fecha Desde debe ser anterior o igual a Hasta.")}
+ return {desde:desde||"",hasta};
+}
+function vigenciaRevisionAsistenciaAMR(epoch,cid,rev){
+ return epoch===accessEpoch&&String(clinicaActiva?.id)===String(cid)&&rev===revRevisionAsistenciaAMR&&puedeRevisionAsistenciaAMR();
+}
+function evaluarCitaRevisionAMR(c,p,t,hoy,hora){
+ const programada=["Confirmada","Pendiente"].includes(c.estado);
+ const tipo=c.tratamiento_mutua_id!=null||p?.tipo_paciente==="fraternidad"?"fraternidad":p?.tipo_paciente==="privado"?"privado":"sin-clasificar";
+ const problemas=[];
+ if(!p)problemas.push("Paciente no disponible");
+ if(!programada)problemas.push("Estado de asistencia no reconocido");
+ if(programada&&(c.estado_pago!=null||c.metodo_pago!=null||c.fecha_pago!=null))problemas.push("Datos de cobro incompatibles con cita programada");
+ if(tipo==="fraternidad"&&(!t||t.estado!=="activo"||String(t.paciente_id)!==String(c.paciente_id)||p?.tipo_paciente!=="fraternidad"))problemas.push("Expediente de Fraternidad por revisar");
+ if(tipo==="sin-clasificar")problemas.push("Tipo de paciente sin clasificar");
+ const h=horaAgenda(c.hora);
+ const horaValida=/^([01]\d|2[0-3]):[0-5]\d$/.test(h);
+ if(!horaValida)problemas.push("Hora no válida");
+ const fechaValida=typeof c.fecha==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(c.fecha);
+ if(!fechaValida)problemas.push("Fecha no válida");
+ const temporal=fechaValida&&(c.fecha<hoy||c.fecha===hoy&&horaValida&&h<=hora);
+ return {tipo,problemas,preparable:programada&&temporal&&!problemas.length,abrible:!!p,grupo:problemas.length?"revisar":c.fecha<hoy?"atrasada":"hoy"};
+}
+function prepararRevisionAsistenciaAMR(cs,ps,ts,desde,hasta,hoy=hoyCierreAMR(),hora=horaMadridAsistenciaAMR()){
+ const porPaciente=new Map(ps.map(p=>[String(p.id),p])),porExpediente=new Map(ts.map(t=>[String(t.id),t]));
+ const totales={atrasadas:0,hoy:0,realizadas:0,canceladas:0,revisar:0,total:0},filas=[];
+ for(const c of cs){
+  if(typeof c.fecha!=="string"||c.fecha>hasta||c.fecha>hoy||desde&&c.fecha<desde)continue;
+  totales.total++;
+  if(c.estado==="Realizada"){totales.realizadas++;continue}
+  if(c.estado==="Cancelada"){totales.canceladas++;continue}
+  const p=porPaciente.get(String(c.paciente_id)),t=porExpediente.get(String(c.tratamiento_mutua_id)),v=evaluarCitaRevisionAMR(c,p,t,hoy,hora);
+  if(v.grupo==="revisar")totales.revisar++;else if(v.grupo==="atrasada")totales.atrasadas++;else totales.hoy++;
+  filas.push({...v,id:c.id,pacienteId:c.paciente_id,nombre:p?.nombre||"Paciente no disponible",fecha:c.fecha,hora:horaAgenda(c.hora),estado:c.estado||"Sin estado",tratamientoId:c.tratamiento_mutua_id??null});
+ }
+ const prioridad={revisar:0,atrasada:1,hoy:2};
+ filas.sort((a,b)=>prioridad[a.grupo]-prioridad[b.grupo]||(a.fecha+a.hora).localeCompare(b.fecha+b.hora)||a.nombre.localeCompare(b.nombre,"es"));
+ return {filas,totales,desde,hasta,hoy};
+}
+async function filasRevisionAsistenciaAMR(tabla,cols,filtros,epoch,cid,rev){
+ const filas=[];let ultimo=null;
+ for(;;){
+  if(!vigenciaRevisionAsistenciaAMR(epoch,cid,rev))throw Error("La sesión o consulta ha cambiado.");
+  let q=sb.from(tabla).select(cols).eq("clinica_id",cid);
+  for(const [op,...args] of filtros)q=q[op](...args);
+  if(ultimo!==null)q=q.gt("id",ultimo);
+  const r=await q.order("id",{ascending:true}).limit(500);if(r.error)throw r.error;
+  const lote=r.data||[];if(!lote.length)break;
+  filas.push(...lote);const siguiente=lote.at(-1).id;if(siguiente===ultimo||siguiente==null)throw Error("No se pudo completar la lectura paginada.");
+  ultimo=siguiente;
+ }
+ return filas;
+}
+function limpiarRevisionAsistenciaAMR(eliminar=false){
+ revRevisionAsistenciaAMR++;datosRevisionAsistenciaAMR=null;cargandoRevisionAsistenciaAMR=false;abriendoRevisionAsistenciaAMR=false;limiteRevisionAsistenciaAMR=30;
+ const sec=document.getElementById("revisionAsistenciaSec");
+ if(eliminar){sec?.remove();document.getElementById("amrAsistenciaNav")?.remove();document.getElementById("amrAsistenciaInicio")?.remove();return}
+ if(!sec)return;
+ document.getElementById("amrAsistenciaVista")?.replaceChildren();
+ const estado=document.getElementById("amrAsistenciaEstado"),boton=document.getElementById("amrAsistenciaActualizar");
+ if(estado)estado.textContent="Pulsa Actualizar para consultar las citas.";if(boton)boton.disabled=false;
+}
+function initRevisionAsistenciaAMR(){
+ const dash=document.getElementById("dashboard");if(!dash)return;
+ if(!puedeRevisionAsistenciaAMR()){limpiarRevisionAsistenciaAMR(true);return}
+ if(!document.getElementById("revisionAsistenciaSec")){
+  const sec=document.createElement("section");sec.id="revisionAsistenciaSec";sec.className="section";
+  sec.innerHTML='<header class="topbar"><div><h1>Control de asistencia</h1><p>Revisa las citas programadas sin asistencia registrada.</p></div><button type="button" class="btn" id="amrAsistenciaActualizar">Actualizar</button></header><div class="card amr-centro-mutua"><div class="amr-monthly-controls"><label>Desde<input id="amrAsistenciaDesde" type="date"></label><label>Hasta<input id="amrAsistenciaHasta" type="date"></label><button type="button" class="btn light" id="amrAsistenciaTodo">Todo el historial</button></div><div class="amr-centro-filtros"><label>Buscar<input type="search" id="amrAsistenciaBuscar" placeholder="Paciente o fecha" autocomplete="off"></label><label>Tipo<select id="amrAsistenciaTipo"><option value="todos">Todos</option><option value="privado">Privados</option><option value="fraternidad">Fraternidad</option><option value="sin-clasificar">Sin clasificar</option></select></label><label>Situación<select id="amrAsistenciaFiltro"><option value="todos">Todas sin resolver</option><option value="atrasada">Anteriores a hoy</option><option value="hoy">Citas de hoy</option><option value="revisar">Datos por revisar</option></select></label></div><p id="amrAsistenciaEstado" role="status" aria-live="polite">Pulsa Actualizar para consultar las citas.</p><div id="amrAsistenciaVista"></div></div>';
+  dash.after(sec);
+  const hoy=hoyCierreAMR(),desde=document.getElementById("amrAsistenciaDesde"),hasta=document.getElementById("amrAsistenciaHasta");
+  desde.value=inicioRevisionAsistenciaAMR(hoy);desde.max=hoy;hasta.value=hoy;hasta.max=hoy;
+  for(const el of [desde,hasta])el.addEventListener("change",()=>limpiarRevisionAsistenciaAMR());
+  document.getElementById("amrAsistenciaActualizar").onclick=cargarRevisionAsistenciaAMR;
+  document.getElementById("amrAsistenciaTodo").onclick=()=>{desde.value="";hasta.value=hoyCierreAMR();limpiarRevisionAsistenciaAMR();cargarRevisionAsistenciaAMR()};
+  for(const id of ["amrAsistenciaBuscar","amrAsistenciaTipo","amrAsistenciaFiltro"])document.getElementById(id).addEventListener(id==="amrAsistenciaBuscar"?"input":"change",()=>{limiteRevisionAsistenciaAMR=30;renderRevisionAsistenciaAMR()});
+ }
+ const nav=document.querySelector("nav");
+ if(nav&&!document.getElementById("amrAsistenciaNav")){
+  const button=document.createElement("button");button.type="button";button.id="amrAsistenciaNav";button.textContent="Asistencia";button.onclick=abrirRevisionAsistenciaAMR;
+  const anterior=[...nav.querySelectorAll("button")].find(x=>(x.getAttribute("onclick")||"").includes("showSection('agenda'"));if(anterior)anterior.after(button);else nav.append(button);
+ }
+ if(!document.getElementById("amrAsistenciaInicio")){
+  const top=dash.querySelector(".topbar");
+  if(top){const b=document.createElement("button");b.type="button";b.id="amrAsistenciaInicio";b.className="btn light";b.textContent="Control de asistencia";b.onclick=abrirRevisionAsistenciaAMR;top.append(b)}
+ }
+}
+function abrirRevisionAsistenciaAMR(){
+ if(!puedeRevisionAsistenciaAMR())return;showSection("revisionAsistenciaSec",document.getElementById("amrAsistenciaNav"));cargarRevisionAsistenciaAMR();
+}
+async function cargarRevisionAsistenciaAMR(){
+ if(!puedeRevisionAsistenciaAMR()||cargandoRevisionAsistenciaAMR||abriendoRevisionAsistenciaAMR)return;
+ const epoch=accessEpoch,cid=clinicaId(),rev=++revRevisionAsistenciaAMR;
+ const estado=document.getElementById("amrAsistenciaEstado"),vista=document.getElementById("amrAsistenciaVista"),btn=document.getElementById("amrAsistenciaActualizar");
+ datosRevisionAsistenciaAMR=null;cargandoRevisionAsistenciaAMR=true;limiteRevisionAsistenciaAMR=30;
+ if(vista)vista.replaceChildren();if(btn)btn.disabled=true;if(estado)estado.textContent="Consultando la agenda de la clínica...";
+ const vigente=()=>vigenciaRevisionAsistenciaAMR(epoch,cid,rev);
+ try{
+  const {desde,hasta}=limitesRevisionAsistenciaAMR(document.getElementById("amrAsistenciaDesde")?.value||"",document.getElementById("amrAsistenciaHasta")?.value||"");
+  const filtros=[["lte","fecha",hasta]];if(desde)filtros.push(["gte","fecha",desde]);
+  const [cs,ps,ts]=await Promise.all([
+   filasRevisionAsistenciaAMR("citas","id,paciente_id,fecha,hora,estado,estado_pago,metodo_pago,fecha_pago,tratamiento_mutua_id",filtros,epoch,cid,rev),
+   filasRevisionAsistenciaAMR("pacientes","id,nombre,tipo_paciente",[],epoch,cid,rev),
+   filasRevisionAsistenciaAMR("tratamientos_mutua","id,paciente_id,estado",[],epoch,cid,rev)
+  ]);
+  if(!vigente())return;
+  datosRevisionAsistenciaAMR=prepararRevisionAsistenciaAMR(cs,ps,ts,desde,hasta);
+  renderRevisionAsistenciaAMR();if(estado)estado.textContent="Actualizado: "+new Date().toLocaleString("es-ES",{timeZone:"Europe/Madrid"})+".";
+ }catch(e){if(vigente()&&estado)estado.textContent="No se pudo consultar la agenda: "+(e.message||"error de conexión")}
+ finally{if(vigente()){cargandoRevisionAsistenciaAMR=false;if(btn)btn.disabled=false}}
+}
+function renderRevisionAsistenciaAMR(){
+ if(!puedeRevisionAsistenciaAMR()||!datosRevisionAsistenciaAMR)return;
+ const box=document.getElementById("amrAsistenciaVista");if(!box)return;
+ const {filas,totales:t,desde,hasta}=datosRevisionAsistenciaAMR;
+ const q=textoBusquedaAgenda(document.getElementById("amrAsistenciaBuscar")?.value||""),tipo=document.getElementById("amrAsistenciaTipo")?.value||"todos",situacion=document.getElementById("amrAsistenciaFiltro")?.value||"todos";
+ const filtradas=filas.filter(f=>(situacion==="todos"||f.grupo===situacion)&&(tipo==="todos"||f.tipo===tipo)&&(!q||q.split(" ").every(part=>textoBusquedaAgenda(f.nombre+" "+f.fecha+" "+fechaFactura(f.fecha)+" "+f.hora).includes(part))));
+ const kpis=[["Citas anteriores a hoy",t.atrasadas],["Citas de hoy sin resolver",t.hoy],["Registros por revisar",t.revisar],["Realizadas en el periodo",t.realizadas],["Canceladas en el periodo",t.canceladas]];
+ box.innerHTML='<div class="amr-report-kpis">'+kpis.map(([n,v])=>'<div><small>'+n+'</small><b>'+v+'</b></div>').join("")+'</div><p class="amr-report-note">'+(desde?fechaFactura(desde):"Todo el historial")+' – '+fechaFactura(hasta)+' · '+filtradas.length+' citas en la lista. Las citas de hoy pueden no haber comenzado. No se actualiza ninguna hasta que guardes la cita.</p>'+(filtradas.length?'<div class="amr-pendientes-list" id="amrAsistenciaLista"></div>':'<p class="amr-pendientes-empty">'+(filas.length?"No hay coincidencias con los filtros.":"No hay citas pendientes de resolver en el periodo consultado.")+'</p>');
+ const lista=document.getElementById("amrAsistenciaLista");if(!lista)return;
+ for(const f of filtradas.slice(0,limiteRevisionAsistenciaAMR)){
+  const item=document.createElement("div");item.className="amr-pendientes-item";
+  const info=document.createElement("div");info.className="amr-pendientes-info";
+  const nombre=document.createElement("b");nombre.textContent=f.nombre;
+  const fecha=document.createElement("small");fecha.textContent=fechaFactura(f.fecha)+" · "+(f.hora||"Sin hora")+" · "+(f.tipo==="fraternidad"?"Fraternidad":f.tipo==="privado"?"Privado":"Sin clasificar");
+  const tag=document.createElement("span");tag.className="amr-pendientes-tag "+(f.grupo==="revisar"?"revisar":f.tipo==="fraternidad"?"mutua":"privado");tag.textContent=(f.grupo==="atrasada"?"Asistencia pendiente":f.grupo==="hoy"?"Hoy · por resolver":"Revisar datos")+" · "+f.estado;
+  info.append(nombre,fecha,tag);
+  for(const problema of f.problemas){const detalle=document.createElement("small");detalle.textContent=problema;info.append(detalle)}
+  const acciones=document.createElement("div");acciones.className="amr-pendientes-actions";
+  if(f.abrible){const ver=document.createElement("button");ver.type="button";ver.className="btn light";ver.textContent=esSupervisor()?"Ver cita":"Abrir cita";ver.onclick=()=>abrirCitaRevisionAsistenciaAMR(f,false,ver);acciones.append(ver)}
+  if(f.preparable&&!esSupervisor()){const preparar=document.createElement("button");preparar.type="button";preparar.className="btn";preparar.textContent="Preparar realizada";preparar.onclick=()=>abrirCitaRevisionAsistenciaAMR(f,true,preparar);acciones.append(preparar)}
+  item.append(info,acciones);lista.append(item);
+ }
+ if(limiteRevisionAsistenciaAMR<filtradas.length){const b=document.createElement("button");b.type="button";b.className="btn light";b.textContent="Mostrar más";b.onclick=()=>{limiteRevisionAsistenciaAMR+=30;renderRevisionAsistenciaAMR()};box.append(b)}
+}
+async function abrirCitaRevisionAsistenciaAMR(f,preparar,boton){
+ if(!puedeRevisionAsistenciaAMR()||guardandoCita||cargandoRevisionAsistenciaAMR||abriendoRevisionAsistenciaAMR||!datosRevisionAsistenciaAMR?.filas.includes(f)||!f.abrible)return;
+ if(preparar&&(!f.preparable||esSupervisor()))return;
+ const epoch=accessEpoch,cid=clinicaId(),rev=revRevisionAsistenciaAMR,vigente=()=>vigenciaRevisionAsistenciaAMR(epoch,cid,rev);
+ abriendoRevisionAsistenciaAMR=true;if(boton)boton.disabled=true;
+ try{
+  const [r,p]=await Promise.all([sb.from("citas").select("*").eq("clinica_id",cid).eq("id",f.id).single(),sb.from("pacientes").select("*").eq("clinica_id",cid).eq("id",f.pacienteId).single()]);
+  if(!vigente())return;
+  const c=r.data;
+  if(r.error||!c||String(c.clinica_id)!==String(cid)||String(c.id)!==String(f.id)||String(c.paciente_id)!==String(f.pacienteId)||c.fecha!==f.fecha||horaAgenda(c.hora)!==f.hora||String(c.estado||"Sin estado")!==f.estado||String(c.tratamiento_mutua_id??null)!==String(f.tratamientoId))throw Error("La cita ha cambiado. Actualiza el control de asistencia.");
+  if(p.error||!p.data||String(p.data.clinica_id)!==String(cid)||String(p.data.id)!==String(c.paciente_id))throw Error("La ficha del paciente no está disponible.");
+  let t=null;
+  if(c.tratamiento_mutua_id!=null){
+   const q=await sb.from("tratamientos_mutua").select("*").eq("clinica_id",cid).eq("id",c.tratamiento_mutua_id).single();if(!vigente())return;
+   if(q.error||!q.data||String(q.data.clinica_id)!==String(cid)||String(q.data.paciente_id)!==String(c.paciente_id)||String(q.data.id)!==String(c.tratamiento_mutua_id))throw Error("El expediente no está disponible. Actualiza y revisa la ficha.");
+   t=q.data;
+  }
+  if(preparar&&!evaluarCitaRevisionAMR(c,p.data,t,hoyCierreAMR(),horaMadridAsistenciaAMR()).preparable)throw Error("No se puede preparar la asistencia: la cita todavía no ha comenzado o sus datos han cambiado.");
+  if(guardandoCita)return;
+  pacientes=[...pacientes.filter(y=>String(y.id)!==String(p.data.id)),p.data];citas=[...citas.filter(y=>String(y.id)!==String(c.id)),c];
+  if(t)tratamientosMutua=[...tratamientosMutua.filter(y=>String(y.id)!==String(t.id)),t];
+  const nav=[...document.querySelectorAll("nav button")].find(x=>(x.getAttribute("onclick")||"").includes("showSection('agenda'"));
+  if(nav){document.querySelectorAll("nav button").forEach(b=>b.classList.remove("active"));nav.classList.add("active")}
+  editCita(c.id);
+  if(preparar&&String(citaEditId)===String(c.id)){
+   citaEstado.value="Realizada";document.getElementById("amrPago").value="pendiente";actualizarCobrosAgenda();
+   document.getElementById("amrCobroAviso").textContent=c.tratamiento_mutua_id!=null?"Asistencia preparada. Fraternidad se cobra por factura al alta. Pulsa Guardar cita si se realizó.":"Asistencia preparada, pendiente de pago. Verifica el cobro y pulsa Guardar cita si se realizó.";
+  }
+  document.getElementById("citaFormTitulo")?.scrollIntoView?.({behavior:"smooth",block:"start"});
+ }catch(e){if(vigente())alert(e.message||"No se pudo abrir la cita. Actualiza la lista.")}
+ finally{if(vigente()){abriendoRevisionAsistenciaAMR=false;if(boton)boton.disabled=false}}
 }
