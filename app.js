@@ -6,7 +6,7 @@ let tratamientosMutua=[],mutuaSeleccionada=null,mutuaPlan=null,guardandoMutua=fa
 const rolesPermitidos=["admin","fisio","recepcion","supervisor"];
 function limpiarAcceso(){
  accessEpoch++;
- limpiarPanelCobrosAMR(true);
+ limpiarPanelCobrosAMR(true);limpiarCentroMutuaAMR(true);
  revisionResumenMensual++;resumenMensualEnCurso=false;document.getElementById('amrResumenMensual')?.remove();document.getElementById('amrResumenInicio')?.remove();
  filtrosCalendario={busqueda:'',tipo:'todos',estado:'todos'};document.getElementById('amrFiltrosInicio')?.remove();document.getElementById('amrFiltrosAgenda')?.remove();
  festivosOficiales=[];bloqueosAgenda=[];festivosCargados=false;bloqueosCargados=false;const cierrePanel=document.getElementById('amrCierresAgenda');if(cierrePanel){cierrePanel.open=false;cierrePanel.hidden=true;document.getElementById('amrBloqueosContenido')?.replaceChildren();}document.getElementById('amrAgendaCalendar')?.replaceChildren();document.getElementById('amrLeyendaInicio')?.replaceChildren();document.getElementById('amrLeyendaAgenda')?.replaceChildren();
@@ -167,7 +167,7 @@ async function loadCloud(){
  }
  pacientes=p.data||[];citas=c.data||[];consentimientos=co.data||[];firmasSesiones=fs.data||[];historias=h.data||[];facturas=f.data||[];
  usuariosClinica=u.data||[];logsSistema=l.data||[];tratamientosMutua=t.data||[];
- limpiarPanelCobrosAMR();
+ limpiarPanelCobrosAMR();limpiarCentroMutuaAMR();
  festivosCargados=!fe.error;bloqueosCargados=!bl.error;festivosOficiales=fe.error?[]:(fe.data||[]);bloqueosAgenda=bl.error?[]:(bl.data||[]);
  selectedPacienteId=pacientes.some(p=>p.id==selectedPacienteId)?selectedPacienteId:(pacientes[0]?.id||null);
  render();aplicarPermisosVisuales();renderUsuariosClinica();renderLogsSistema();
@@ -184,7 +184,7 @@ function showSection(id, btn){
 }
 
 function render(){
- initResumenMensual();initPanelCobrosAMR();initCobrosAgenda();actualizarCobrosAgenda();initQuitarCita();actualizarQuitarCita();initAgendaBloqueos();renderBloqueosAgenda();initMutuaUI();renderMutuaPaciente();
+ initResumenMensual();initPanelCobrosAMR();initCentroMutuaAMR();initCobrosAgenda();actualizarCobrosAgenda();initQuitarCita();actualizarQuitarCita();initAgendaBloqueos();renderBloqueosAgenda();initMutuaUI();renderMutuaPaciente();
  renderSesionesPaciente(document.getElementById("pacienteId")?.value);
  fillSelects(); renderDashboard(); renderCalendar(); renderToday(); renderCitas(); renderPacientes(); renderLegalHistory(); loadHistoriaToForm(); renderFacturas();
 }
@@ -1141,10 +1141,10 @@ async function cargarUsuariosClinica(){
 }
 
 const seccionesRol={
- admin:["dashboard","agenda","pacientes","historia","legal","facturas","whatsappPro","iaClinica","configClinica","usuariosSec","auditoriaSec"],
+ admin:["dashboard","agenda","pacientes","fraternidadSec","historia","legal","facturas","whatsappPro","iaClinica","configClinica","usuariosSec","auditoriaSec"],
  fisio:["dashboard","agenda","pacientes","historia","legal","whatsappPro","iaClinica"],
  recepcion:["dashboard","agenda","pacientes","facturas","whatsappPro"],
- supervisor:["dashboard","agenda","pacientes","historia","legal","facturas","whatsappPro","iaClinica","auditoriaSec"]
+ supervisor:["dashboard","agenda","pacientes","fraternidadSec","historia","legal","facturas","whatsappPro","iaClinica","auditoriaSec"]
 };
 function puedeVerSeccion(id){return (seccionesRol[rolActual()]||[]).includes(id)}
 function aplicarPermisosVisuales(){
@@ -1557,7 +1557,7 @@ async function filasResumenAMR(tabla,columnas,filtros,epoch,cid){
  for(;;){
   if(epoch!==accessEpoch||!puedeResumenMensual()||clinicaId()!==cid)throw Error("La sesión de clínica ha cambiado.");
   let q=sb.from(tabla).select(columnas).eq("clinica_id",cid);
-  for(const [op,col,valor] of filtros)q=q[op](col,valor);
+  for(const [op,...args] of filtros)q=q[op](...args);
   if(ultimo!==null)q=q.gt("id",ultimo);
   const r=await q.order("id",{ascending:true}).limit(500);if(r.error)throw r.error;
   const lote=r.data||[];if(!lote.length)break;
@@ -1790,4 +1790,165 @@ async function abrirPendienteAMR(f,boton,cobrar=false){
   }
  }catch(e){if(vigente())alert(e.message||"No se pudo abrir el registro. Actualiza la lista.")}
  finally{if(vigente()){abriendoPendienteAMR=false;if(boton)boton.disabled=false}}
+}
+
+
+/* ===== Centro Fraternidad-Muprespa: seguimiento de expedientes, asistencia y facturación ===== */
+let revCentroMutuaAMR=0,datosCentroMutuaAMR=null,cargandoCentroMutuaAMR=false,abriendoCentroMutuaAMR=false,limiteCentroMutuaAMR=30;
+const estadosCentroMutuaAMR={activo:"En tratamiento",revisarAlta:"Revisar alta",facturar:"Alta · pendiente de facturar",cobro:"Factura pendiente de cobro",pagada:"Facturada y cobrada",revisar:"Revisar datos"};
+function puedeCentroMutuaAMR(){return puedeResumenMensual()&&puedeVerSeccion("fraternidadSec")}
+function limpiarCentroMutuaAMR(eliminar=false){
+ revCentroMutuaAMR++;datosCentroMutuaAMR=null;cargandoCentroMutuaAMR=false;abriendoCentroMutuaAMR=false;limiteCentroMutuaAMR=30;
+ const sec=document.getElementById("fraternidadSec");
+ if(eliminar){sec?.remove();document.getElementById("amrFraternidadNav")?.remove();document.getElementById("amrFraternidadInicio")?.remove();return}
+ if(!sec)return;
+ document.getElementById("amrCentroMutuaVista")?.replaceChildren();
+ const estado=document.getElementById("amrCentroMutuaEstado"),btn=document.getElementById("amrCentroMutuaActualizar");
+ if(estado)estado.textContent="Pulsa Actualizar para consultar el estado de los expedientes.";if(btn)btn.disabled=false;
+}
+function prepararCentroMutuaAMR(tratamientos,sesiones,fs,ps,hoy=localISO(new Date())){
+ const pacientesPorId=new Map(ps.map(p=>[String(p.id),p])),ids=new Set(tratamientos.map(t=>String(t.id))),porTratamiento=new Map(),facturasPorTratamiento=new Map();
+ let sesionesHuerfanas=0,facturasHuerfanas=0;
+ for(const c of sesiones){if(c.tratamiento_mutua_id==null)continue;const key=String(c.tratamiento_mutua_id);if(!ids.has(key)){sesionesHuerfanas++;continue}if(!porTratamiento.has(key))porTratamiento.set(key,[]);porTratamiento.get(key).push(c)}
+ for(const f of fs){if(f.tratamiento_mutua_id==null)continue;const key=String(f.tratamiento_mutua_id);if(!ids.has(key)){facturasHuerfanas++;continue}if(!facturasPorTratamiento.has(key))facturasPorTratamiento.set(key,[]);facturasPorTratamiento.get(key).push(f)}
+ const filas=[],totales={activos:0,revisarAlta:0,facturar:0,cobro:0,pagada:0,revisar:0,porFacturarNeto:0,porCobrarNeto:0,asistenciasPendientes:0};
+ for(const t of tratamientos){
+  const key=String(t.id),p=pacientesPorId.get(String(t.paciente_id)),cs=porTratamiento.get(key)||[],fact=facturasPorTratamiento.get(key)||[],f=fact.length===1?fact[0]:null,n=Number(t.sesiones_autorizadas);
+  const autorizadas=Number.isInteger(n)&&n>=1&&n<=100?n:null;
+  const realizadas=cs.filter(c=>c.estado==="Realizada").length,programadas=cs.filter(c=>["Confirmada","Pendiente"].includes(c.estado)).length,canceladas=cs.filter(c=>c.estado==="Cancelada").length;
+  const atrasadas=cs.filter(c=>["Confirmada","Pendiente"].includes(c.estado)&&typeof c.fecha==="string"&&c.fecha<hoy).length;
+  const proximas=cs.filter(c=>["Confirmada","Pendiente"].includes(c.estado)&&typeof c.fecha==="string"&&c.fecha>=hoy).sort((a,b)=>(a.fecha+String(a.hora||"")).localeCompare(b.fecha+String(b.hora||"")));
+  const alertas=[];
+  if(!p)alertas.push("Paciente no disponible");else if(t.estado==="activo"&&p.tipo_paciente!=="fraternidad")alertas.push("Tipo de paciente por revisar");
+  if(!String(t.expediente||"").trim())alertas.push("Número de expediente pendiente");if(autorizadas===null)alertas.push("Sesiones autorizadas no válidas");
+  if(cs.some(c=>String(c.paciente_id)!==String(t.paciente_id)))alertas.push("Sesión asociada a otro paciente");
+  if(cs.length!==realizadas+programadas+canceladas)alertas.push("Estado de sesión no reconocido");
+  if(autorizadas!==null&&realizadas+programadas>autorizadas)alertas.push("Se superan las sesiones autorizadas");
+  if(cs.some(c=>c.estado==="Realizada"&&(!c.fecha||c.fecha>hoy)))alertas.push("Revisar fecha de asistencia");
+  if(fact.length>1)alertas.push("Más de una factura en el expediente");
+  let netoFactura=null,netoPrevisto=null;
+  if(f){if(String(f.paciente_id)!==String(t.paciente_id))alertas.push("Factura asociada a otro paciente");const b=centimosResumenAMR(f.total),r=centimosResumenAMR(f.retencion_irpf),l=centimosResumenAMR(f.total_liquido);if(b===null||r===null||l===null||b-r!==l)alertas.push("Importes de factura por revisar");else netoFactura=l}
+  let fase="revisar";
+  if(t.estado==="activo"){totales.activos++;if(fact.length)alertas.push("Expediente activo con factura");if(!alertas.length)fase=realizadas===autorizadas&&programadas===0?"revisarAlta":"activo"}
+  else if(t.estado==="alta"){
+   if(programadas>0||realizadas===0)alertas.push("Alta con sesiones sin resolver o sin realizar");
+   if(f&&!"pendiente,pagada".split(",").includes(f.estado_cobro))alertas.push("Estado de cobro no verificado");
+   if(!alertas.length){fase=!f?"facturar":f.estado_cobro==="pendiente"?"cobro":"pagada";if(fase==="facturar")netoPrevisto=realizadas*1615}
+  }else alertas.push("Estado de expediente no reconocido");
+  if(fase!=="activo")totales[fase]++;
+  if(fase==="facturar")totales.porFacturarNeto+=netoPrevisto;
+  if(fase==="cobro")totales.porCobrarNeto+=netoFactura;
+  if(t.estado==="activo")totales.asistenciasPendientes+=atrasadas;
+  filas.push({id:t.id,pacienteId:t.paciente_id,nombre:p?.nombre||"Paciente no disponible",expediente:String(t.expediente||"Sin número"),estado:t.estado,fase,autorizadas,realizadas,programadas,canceladas,atrasadas,restantes:autorizadas===null?null:Math.max(0,autorizadas-realizadas),porAgendar:autorizadas===null?null:Math.max(0,autorizadas-realizadas-programadas),proxima:proximas[0]?.fecha||null,hora:proximas[0]?.hora||null,alta:t.fecha_alta||null,factura:f?{id:f.id,numero:f.numero,fecha:f.fecha,estado:f.estado_cobro,fechaCobro:f.fecha_cobro}:null,netoPrevisto,netoFactura,alertas,abrible:!!p});
+ }
+ const prioridad={revisar:0,revisarAlta:1,facturar:2,cobro:3,activo:4,pagada:5};
+ filas.sort((x,y)=>prioridad[x.fase]-prioridad[y.fase]||x.nombre.localeCompare(y.nombre,"es")||x.expediente.localeCompare(y.expediente,"es"));
+ return {filas,totales,sesionesHuerfanas,facturasHuerfanas};
+}
+function initCentroMutuaAMR(){
+ const dash=document.getElementById("dashboard");if(!dash)return;
+ if(!puedeCentroMutuaAMR()){limpiarCentroMutuaAMR(true);return}
+ if(!document.getElementById("fraternidadSec")){
+  const sec=document.createElement("section");sec.id="fraternidadSec";sec.className="section";
+  sec.innerHTML='<header class="topbar"><div><h1>Fraternidad-Muprespa</h1><p>Expedientes, sesiones, altas y facturación.</p></div><button type="button" class="btn" id="amrCentroMutuaActualizar">Actualizar</button></header><div class="card amr-centro-mutua"><div class="amr-centro-filtros"><label>Buscar<input id="amrCentroMutuaBuscar" type="search" placeholder="Paciente o expediente" autocomplete="off"></label><label>Estado<select id="amrCentroMutuaFiltro"><option value="todos">Todos los expedientes</option><option value="activos">Todos los activos</option><option value="activo">En tratamiento</option><option value="revisarAlta">Revisar alta</option><option value="facturar">Pendientes de facturar</option><option value="cobro">Pendientes de cobro</option><option value="pagada">Cobrados</option><option value="revisar">Revisar datos</option></select></label></div><p id="amrCentroMutuaEstado" role="status" aria-live="polite">Pulsa Actualizar para consultar el estado de los expedientes.</p><div id="amrCentroMutuaVista"></div></div>';
+  dash.after(sec);document.getElementById("amrCentroMutuaActualizar").onclick=cargarCentroMutuaAMR;
+  for(const id of ["amrCentroMutuaBuscar","amrCentroMutuaFiltro"]){const el=document.getElementById(id);el.addEventListener(id==="amrCentroMutuaBuscar"?"input":"change",()=>{limiteCentroMutuaAMR=30;renderCentroMutuaAMR()})}
+ }
+ const nav=document.querySelector("nav");
+ if(nav&&!document.getElementById("amrFraternidadNav")){
+  const b=document.createElement("button");b.type="button";b.id="amrFraternidadNav";b.textContent="Fraternidad";b.onclick=abrirCentroMutuaAMR;
+  const anterior=[...nav.querySelectorAll("button")].find(x=>(x.getAttribute("onclick")||"").includes("showSection('pacientes'"));if(anterior)anterior.after(b);else nav.append(b);
+ }
+ if(!document.getElementById("amrFraternidadInicio")){
+  const top=dash.querySelector(".topbar");if(top){const b=document.createElement("button");b.type="button";b.id="amrFraternidadInicio";b.className="btn light";b.textContent="Fraternidad";b.onclick=abrirCentroMutuaAMR;top.append(b)}
+ }
+}
+function abrirCentroMutuaAMR(){
+ if(!puedeCentroMutuaAMR())return;showSection("fraternidadSec",document.getElementById("amrFraternidadNav"));cargarCentroMutuaAMR();
+}
+function vigenteCentroMutuaAMR(epoch,cid,rev){return epoch===accessEpoch&&clinicaActiva?.id===cid&&rev===revCentroMutuaAMR&&puedeCentroMutuaAMR()}
+async function cargarCentroMutuaAMR(){
+ if(!puedeCentroMutuaAMR()||cargandoCentroMutuaAMR||abriendoCentroMutuaAMR)return;
+ const epoch=accessEpoch,cid=clinicaId(),rev=++revCentroMutuaAMR,estado=document.getElementById("amrCentroMutuaEstado"),vista=document.getElementById("amrCentroMutuaVista"),btn=document.getElementById("amrCentroMutuaActualizar");
+ datosCentroMutuaAMR=null;cargandoCentroMutuaAMR=true;limiteCentroMutuaAMR=30;if(vista)vista.replaceChildren();if(btn)btn.disabled=true;if(estado)estado.textContent="Consultando expedientes, sesiones y facturas...";
+ try{
+  const [ts,cs,fs,ps]=await Promise.all([
+   filasResumenAMR("tratamientos_mutua","id,paciente_id,expediente,sesiones_autorizadas,estado,fecha_alta",[],epoch,cid),
+   filasResumenAMR("citas","id,paciente_id,tratamiento_mutua_id,fecha,hora,estado,estado_pago",[["not","tratamiento_mutua_id","is",null]],epoch,cid),
+   filasResumenAMR("facturas","id,paciente_id,tratamiento_mutua_id,numero,fecha,estado_cobro,total,retencion_irpf,total_liquido,fecha_cobro",[["not","tratamiento_mutua_id","is",null]],epoch,cid),
+   filasResumenAMR("pacientes","id,nombre,tipo_paciente",[],epoch,cid)
+  ]);
+  if(!vigenteCentroMutuaAMR(epoch,cid,rev))return;
+  datosCentroMutuaAMR=prepararCentroMutuaAMR(ts,cs,fs,ps);renderCentroMutuaAMR();
+  if(estado)estado.textContent="Actualizado: "+new Date().toLocaleString("es-ES",{timeZone:"Europe/Madrid"})+".";
+ }catch(e){if(vigenteCentroMutuaAMR(epoch,cid,rev)&&estado)estado.textContent="No se pudo consultar Fraternidad: "+(e.message||"error de conexión")+". Reintenta."}
+ finally{if(vigenteCentroMutuaAMR(epoch,cid,rev)){cargandoCentroMutuaAMR=false;if(btn)btn.disabled=false}}
+}
+function renderCentroMutuaAMR(){
+ const box=document.getElementById("amrCentroMutuaVista");if(!box)return;if(!puedeCentroMutuaAMR()||!datosCentroMutuaAMR){box.replaceChildren();return}
+ const {filas,totales:t,sesionesHuerfanas,facturasHuerfanas}=datosCentroMutuaAMR;
+ const tipo=document.getElementById("amrCentroMutuaFiltro")?.value||"todos",q=textoBusquedaAgenda(document.getElementById("amrCentroMutuaBuscar")?.value||"");
+ const seleccion=filas.filter(f=>(tipo==="todos"||(tipo==="activos"?f.estado==="activo":f.fase===tipo))&&(!q||q.split(" ").every(part=>textoBusquedaAgenda(f.nombre+" "+f.expediente+" "+(f.factura?.numero||"")).includes(part))));
+ const kpis=[["Tratamientos activos",t.activos,"activos","Incluye los pendientes de revisar alta"],["Revisar alta",t.revisarAlta,"revisarAlta","Sesiones autorizadas realizadas"],["Altas por facturar",t.facturar,"facturar",eurosResumenAMR(t.porFacturarNeto)+" netos previstos"],["Facturas pendientes",t.cobro,"cobro",eurosResumenAMR(t.porCobrarNeto)+" netos"],["Cobrados",t.pagada,"pagada","Expedientes facturados y pagados"]];
+ box.innerHTML='<div class="amr-centro-kpis" id="amrCentroMutuaKpis"></div><p class="amr-report-note">El aviso de alta solo indica que se han realizado todas las sesiones autorizadas y no quedan citas pendientes. El profesional decide el alta. El neto previsto usa 19 € por sesión y retención del 15 %; se valida al emitir la factura.</p>'+
+ (t.asistenciasPendientes?'<p class="amr-centro-aviso">'+t.asistenciasPendientes+' citas anteriores a hoy pendientes de confirmar asistencia.</p>':"")+
+ (t.revisar?'<p class="amr-report-warning">'+t.revisar+' expedientes con datos por revisar, excluidos de las cifras de facturación y cobro.</p>':"")+
+ (sesionesHuerfanas||facturasHuerfanas?'<p class="amr-report-warning">Registros vinculados a expedientes no disponibles: '+sesionesHuerfanas+' sesiones y '+facturasHuerfanas+' facturas. Revisar antes de facturar.</p>':"")+
+ '<p class="amr-report-note">'+seleccion.length+' expedientes encontrados</p>'+
+ (seleccion.length?'<div class="amr-centro-lista" id="amrCentroMutuaLista"></div>':'<p class="amr-pendientes-empty">'+(filas.length?"No hay expedientes con estos filtros.":"Todavía no hay expedientes de Fraternidad en esta clínica.")+'</p>');
+ const kpi=document.getElementById("amrCentroMutuaKpis");
+ for(const [label,n,filter,sub] of kpis){const b=document.createElement("button");b.type="button";b.className="amr-centro-kpi "+(tipo===filter?"selected":"");b.setAttribute("aria-pressed",String(tipo===filter));const sm=document.createElement("small");sm.textContent=label;const num=document.createElement("strong");num.textContent=String(n);const s=document.createElement("span");s.textContent=sub;b.append(sm,num,s);b.onclick=()=>{document.getElementById("amrCentroMutuaFiltro").value=tipo===filter?"todos":filter;limiteCentroMutuaAMR=30;renderCentroMutuaAMR()};kpi?.append(b)}
+ const lista=document.getElementById("amrCentroMutuaLista");if(!lista)return;
+ for(const f of seleccion.slice(0,limiteCentroMutuaAMR)){
+  const item=document.createElement("article");item.className="amr-centro-expediente";
+  const info=document.createElement("div");info.className="amr-centro-info";
+  const nombre=document.createElement("h3");nombre.textContent=f.nombre;const expediente=document.createElement("p");expediente.textContent="Expediente: "+f.expediente;
+  const tag=document.createElement("span");tag.className="amr-centro-tag "+f.fase;tag.textContent=estadosCentroMutuaAMR[f.fase];info.append(nombre,expediente,tag);
+  const stats=document.createElement("div");stats.className="amr-centro-sesiones";
+  function dato(label,val){const d=document.createElement("div"),b=document.createElement("b"),small=document.createElement("small");b.textContent=val===null?"—":String(val);small.textContent=label;d.append(b,small);stats.append(d)}
+  dato("Realizadas / autorizadas",f.realizadas+" / "+(f.autorizadas??"—"));dato("Programadas",f.programadas);dato("Restantes",f.restantes);if(f.estado==="activo")dato("Por agendar",f.porAgendar);
+  const detalle=document.createElement("div");detalle.className="amr-centro-detalle";
+  if(f.estado==="activo"&&f.proxima){const p=document.createElement("p");p.textContent="Próxima cita: "+fechaFactura(f.proxima)+" "+String(f.hora||"").slice(0,5);detalle.append(p)}
+  if(f.atrasadas&&f.estado==="activo"){const p=document.createElement("p");p.className="amr-centro-aviso";p.textContent=f.atrasadas+" citas anteriores a hoy sin confirmar asistencia.";detalle.append(p)}
+  if(f.alta){const p=document.createElement("p");p.textContent="Alta: "+fechaFactura(f.alta);detalle.append(p)}
+  if(f.factura){const p=document.createElement("p");p.textContent="Factura "+(f.factura.numero||"sin número")+(f.netoFactura!==null?" · "+eurosResumenAMR(f.netoFactura)+" netos":"")+(f.factura.fechaCobro?" · Cobro: "+fechaFactura(f.factura.fechaCobro):"");detalle.append(p)}
+  if(f.netoPrevisto!==null){const p=document.createElement("p");p.textContent="Neto previsto: "+eurosResumenAMR(f.netoPrevisto);detalle.append(p)}
+  for(const aviso of f.alertas){const p=document.createElement("p");p.className="amr-report-warning";p.textContent=aviso;detalle.append(p)}
+  const acciones=document.createElement("div");acciones.className="amr-centro-acciones";
+  if(f.abrible){const b=document.createElement("button");b.type="button";b.className="btn light";b.textContent="Abrir expediente";b.onclick=()=>abrirRegistroCentroMutuaAMR(f,"expediente",b);acciones.append(b)}
+  if(f.factura){const b=document.createElement("button");b.type="button";b.className="btn light";b.textContent="Ver factura";b.onclick=()=>abrirRegistroCentroMutuaAMR(f,"factura",b);acciones.append(b)}
+  if(esAdmin()&&f.fase==="cobro"){const b=document.createElement("button");b.type="button";b.className="btn";b.textContent="Registrar cobro";b.onclick=()=>abrirRegistroCentroMutuaAMR(f,"cobrar",b);acciones.append(b)}
+  item.append(info,stats,detalle,acciones);lista.append(item);
+ }
+ if(limiteCentroMutuaAMR<seleccion.length){const b=document.createElement("button");b.type="button";b.className="btn light";b.textContent="Mostrar más";b.onclick=()=>{limiteCentroMutuaAMR+=30;renderCentroMutuaAMR()};box.append(b)}
+}
+async function abrirRegistroCentroMutuaAMR(f,accion,boton){
+ if(!puedeCentroMutuaAMR()||cargandoCentroMutuaAMR||abriendoCentroMutuaAMR||!datosCentroMutuaAMR?.filas.includes(f))return;
+ if(accion==="cobrar"&&(!esAdmin()||f.fase!=="cobro"))return;
+ const epoch=accessEpoch,cid=clinicaId(),rev=revCentroMutuaAMR;const vigente=()=>vigenteCentroMutuaAMR(epoch,cid,rev);
+ abriendoCentroMutuaAMR=true;if(boton)boton.disabled=true;
+ try{
+  const [p,ts,cs,fs]=await Promise.all([
+   sb.from("pacientes").select("*").eq("clinica_id",cid).eq("id",f.pacienteId).single(),
+   filasResumenAMR("tratamientos_mutua","*",[["eq","paciente_id",f.pacienteId]],epoch,cid),
+   filasResumenAMR("citas","*",[["eq","paciente_id",f.pacienteId]],epoch,cid),
+   filasResumenAMR("facturas","*",[["eq","paciente_id",f.pacienteId]],epoch,cid)
+  ]);
+  if(!vigente())return;
+  const t=ts.find(x=>String(x.id)===String(f.id)),x=fs.find(x=>String(x.id)===String(f.factura?.id)&&String(x.tratamiento_mutua_id)===String(f.id));
+  if(!t||t.clinica_id!==cid||String(t.paciente_id)!==String(f.pacienteId))throw Error("El expediente ya no está disponible. Actualiza el centro.");
+  if(accion==="expediente"&&(p.error||!p.data||p.data.clinica_id!==cid))throw Error("La ficha del paciente no está disponible.");
+  if(accion!=="expediente"&&(!x||x.clinica_id!==cid))throw Error("La factura ya no está disponible. Actualiza el centro.");
+  if(accion==="cobrar"){
+   const b=centimosResumenAMR(x.total),r=centimosResumenAMR(x.retencion_irpf),l=centimosResumenAMR(x.total_liquido);
+   if(x.estado_cobro!=="pendiente"||t.estado!=="alta"||b===null||r===null||l===null||b-r!==l||fs.filter(z=>String(z.tratamiento_mutua_id)===String(t.id)).length!==1)throw Error("El expediente o su factura ha cambiado. Revisa antes de cobrar.");
+  }
+  const ajeno=y=>String(y.paciente_id)!==String(f.pacienteId);
+  tratamientosMutua=[...tratamientosMutua.filter(ajeno),...ts];citas=[...citas.filter(ajeno),...cs];facturas=[...facturas.filter(ajeno),...fs];
+  if(!p.error&&p.data?.clinica_id===cid)pacientes=[...pacientes.filter(y=>String(y.id)!==String(p.data.id)),p.data];
+  if(accion==="expediente"){showSection("pacientes");editPaciente(p.data.id);mutuaSeleccionada=t.id;renderMutuaPaciente();document.getElementById("amrMutuaPanel")?.scrollIntoView?.({behavior:"smooth",block:"start"})}
+  else if(accion==="cobrar")await cobrarFacturaMutua(x.id);
+  else{abrirFacturaMutua(x.id);document.getElementById("facturaPreview")?.scrollIntoView?.({behavior:"smooth",block:"start"})}
+ }catch(e){if(vigente())alert(e.message||"No se pudo abrir el registro. Actualiza el centro.")}
+ finally{if(vigente()){abriendoCentroMutuaAMR=false;if(boton)boton.disabled=false}}
 }
