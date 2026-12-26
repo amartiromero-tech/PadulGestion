@@ -6,7 +6,7 @@ let tratamientosMutua=[],mutuaSeleccionada=null,mutuaPlan=null,guardandoMutua=fa
 const rolesPermitidos=["admin","fisio","recepcion","supervisor"];
 function limpiarAcceso(){
  accessEpoch++;
- limpiarPanelCobrosAMR(true);limpiarCentroMutuaAMR(true);limpiarCierreDiarioAMR(true);limpiarRevisionAsistenciaAMR(true);
+ limpiarPanelCobrosAMR(true);limpiarCentroMutuaAMR(true);limpiarCierreDiarioAMR(true);limpiarRevisionAsistenciaAMR(true);limpiarDocsAMR(true);
  revisionResumenMensual++;resumenMensualEnCurso=false;document.getElementById('amrResumenMensual')?.remove();document.getElementById('amrResumenInicio')?.remove();
  filtrosCalendario={busqueda:'',tipo:'todos',estado:'todos'};document.getElementById('amrFiltrosInicio')?.remove();document.getElementById('amrFiltrosAgenda')?.remove();
  festivosOficiales=[];bloqueosAgenda=[];festivosCargados=false;bloqueosCargados=false;const cierrePanel=document.getElementById('amrCierresAgenda');if(cierrePanel){cierrePanel.open=false;cierrePanel.hidden=true;document.getElementById('amrBloqueosContenido')?.replaceChildren();}document.getElementById('amrAgendaCalendar')?.replaceChildren();document.getElementById('amrLeyendaInicio')?.replaceChildren();document.getElementById('amrLeyendaAgenda')?.replaceChildren();
@@ -167,7 +167,7 @@ async function loadCloud(){
  }
  pacientes=p.data||[];citas=c.data||[];consentimientos=co.data||[];firmasSesiones=fs.data||[];historias=h.data||[];facturas=f.data||[];
  usuariosClinica=u.data||[];logsSistema=l.data||[];tratamientosMutua=t.data||[];
- limpiarPanelCobrosAMR();limpiarCentroMutuaAMR();limpiarCierreDiarioAMR();limpiarRevisionAsistenciaAMR();
+ limpiarPanelCobrosAMR();limpiarCentroMutuaAMR();limpiarCierreDiarioAMR();limpiarRevisionAsistenciaAMR();limpiarDocsAMR();
  festivosCargados=!fe.error;bloqueosCargados=!bl.error;festivosOficiales=fe.error?[]:(fe.data||[]);bloqueosAgenda=bl.error?[]:(bl.data||[]);
  selectedPacienteId=pacientes.some(p=>p.id==selectedPacienteId)?selectedPacienteId:(pacientes[0]?.id||null);
  render();aplicarPermisosVisuales();renderUsuariosClinica();renderLogsSistema();
@@ -184,7 +184,7 @@ function showSection(id, btn){
 }
 
 function render(){
- initResumenMensual();initPanelCobrosAMR();initCentroMutuaAMR();initCierreDiarioAMR();initRevisionAsistenciaAMR();initCobrosAgenda();actualizarCobrosAgenda();initQuitarCita();actualizarQuitarCita();initAgendaBloqueos();renderBloqueosAgenda();initMutuaUI();renderMutuaPaciente();
+ initResumenMensual();initPanelCobrosAMR();initCentroMutuaAMR();initCierreDiarioAMR();initRevisionAsistenciaAMR();initDocsAMR();initCobrosAgenda();actualizarCobrosAgenda();initQuitarCita();actualizarQuitarCita();initAgendaBloqueos();renderBloqueosAgenda();initMutuaUI();renderMutuaPaciente();
  renderSesionesPaciente(document.getElementById("pacienteId")?.value);
  fillSelects(); renderDashboard(); renderCalendar(); renderToday(); renderCitas(); renderPacientes(); renderLegalHistory(); loadHistoriaToForm(); renderFacturas();
 }
@@ -738,8 +738,11 @@ function setupFirma(){
    const r=c.getBoundingClientRect();
    const w=Math.max(300, Math.floor(r.width || c.parentElement?.clientWidth || 500));
    const h=230;
-   const old=c.toDataURL && c.width>0 ? c.toDataURL("image/png") : null;
-
+   if(c.width===w&&c.height===h&&c.dataset.ready)return;
+   let old=null;
+   if(c.width>0&&c.height>0){
+     old=document.createElement("canvas");old.width=c.width;old.height=c.height;old.getContext("2d").drawImage(c,0,0);
+   }
    c.width=w;
    c.height=h;
 
@@ -748,11 +751,7 @@ function setupFirma(){
    ctx.lineJoin="round";
    ctx.strokeStyle="#111827";
 
-   if(old){
-     const img=new Image();
-     img.onload=()=>ctx.drawImage(img,0,0,w,h);
-     img.src=old;
-   }
+   if(old)ctx.drawImage(old,0,0,w,h);
  }
 
  resize();
@@ -833,7 +832,7 @@ async function saveLegal(){
   if(Number(legalPaciente.value)===pid && legalTipo.value===tipo && legalNotas.value===notas && legalAcepta.checked && firmaData()===firma){
    clearFirma();legalAcepta.checked=false;
   }
-  renderLegalHistory();
+  limpiarDocsAMR();renderLegalHistory();
   alert("Documento guardado.");
  }catch(e){
   if(epoch===accessEpoch)alert(confirmado?"Documento guardado, pero no se pudo actualizar la pantalla. Recarga para consultarlo.":"No se pudo confirmar el documento: "+(e.message||e)+" La firma y las observaciones se conservan. Consulta el historial antes de reintentar.");
@@ -1171,10 +1170,10 @@ async function cargarUsuariosClinica(){
 }
 
 const seccionesRol={
- admin:["dashboard","agenda","revisionAsistenciaSec","pacientes","fraternidadSec","historia","legal","facturas","whatsappPro","iaClinica","configClinica","usuariosSec","auditoriaSec"],
- fisio:["dashboard","agenda","revisionAsistenciaSec","pacientes","historia","legal","whatsappPro","iaClinica"],
+ admin:["dashboard","agenda","revisionAsistenciaSec","pacientes","fraternidadSec","historia","legal","documentosSec","facturas","whatsappPro","iaClinica","configClinica","usuariosSec","auditoriaSec"],
+ fisio:["dashboard","agenda","revisionAsistenciaSec","pacientes","historia","legal","documentosSec","whatsappPro","iaClinica"],
  recepcion:["dashboard","agenda","pacientes","facturas","whatsappPro"],
- supervisor:["dashboard","agenda","revisionAsistenciaSec","pacientes","fraternidadSec","historia","legal","facturas","whatsappPro","iaClinica","auditoriaSec"]
+ supervisor:["dashboard","agenda","revisionAsistenciaSec","pacientes","fraternidadSec","historia","legal","documentosSec","facturas","whatsappPro","iaClinica","auditoriaSec"]
 };
 function puedeVerSeccion(id){return (seccionesRol[rolActual()]||[]).includes(id)}
 function aplicarPermisosVisuales(){
@@ -2318,4 +2317,176 @@ async function abrirCitaRevisionAsistenciaAMR(f,preparar,boton){
   document.getElementById("citaFormTitulo")?.scrollIntoView?.({behavior:"smooth",block:"start"});
  }catch(e){if(vigente())alert(e.message||"No se pudo abrir la cita. Actualiza la lista.")}
  finally{if(vigente()){abriendoRevisionAsistenciaAMR=false;if(boton)boton.disabled=false}}
+}
+
+/* ===== Control documental (consulta, no modifica registros clínicos) ===== */
+let revDocsAMR=0,datosDocsAMR=null,cargandoDocsAMR=false,abriendoDocsAMR=false,limiteDocsAMR=30;
+function puedeDocsAMR(){
+ return !!clinicaActiva?.id&&["admin","fisio","supervisor"].includes(rolActual())&&puedeVerSeccion("documentosSec");
+}
+function vigenciaDocsAMR(epoch,cid,rev){
+ return epoch===accessEpoch&&String(clinicaActiva?.id)===String(cid)&&rev===revDocsAMR&&puedeDocsAMR();
+}
+function fechaRegistroDocsAMR(value){
+ const t=Date.parse(value||"");return Number.isFinite(t)?new Date(t).toLocaleDateString("es-ES",{timeZone:"Europe/Madrid"}):"Fecha sin registrar";
+}
+function prepararDocsAMR(ps,docs,firmas,cs,desde,hasta){
+ const porPaciente=new Map(ps.map(p=>[String(p.id),{id:p.id,nombre:String(p.nombre||"Paciente sin nombre"),tipo:p.tipo_paciente,rgpd:null,fisio:null,realizadas:0,vinculadas:0,pendientes:[],sinVinculo:0,revisar:0}]));
+ const porCita=new Map(cs.filter(c=>c.estado==="Realizada"&&c.fecha>=desde&&c.fecha<=hasta).map(c=>[String(c.id),c]));
+ const firmadas=new Set();
+ for(const d of docs){
+  const p=porPaciente.get(String(d.paciente_id));if(!p||d.aceptado!==true||!["rgpd","fisio"].includes(d.tipo))continue;
+  const fecha=d.fecha||d.created_at||"";
+  if(!p[d.tipo]||Date.parse(fecha)>Date.parse(p[d.tipo].fecha))p[d.tipo]={fecha};
+ }
+ for(const f of firmas){
+  const p=porPaciente.get(String(f.paciente_id));
+  if(!p||f.confirmado!==true||typeof f.fecha!=="string"||f.fecha<desde||f.fecha>hasta)continue;
+  if(f.cita_id==null){p.sinVinculo++;continue}
+  const c=porCita.get(String(f.cita_id));
+  if(!c||String(c.paciente_id)!==String(f.paciente_id)||c.fecha!==f.fecha||horaAgenda(c.hora)!==horaAgenda(f.hora)){p.revisar++;continue}
+  firmadas.add(String(c.id));
+ }
+ let sinPaciente=0;
+ for(const c of porCita.values()){
+  const p=porPaciente.get(String(c.paciente_id));if(!p){sinPaciente++;continue}
+  p.realizadas++;
+  if(firmadas.has(String(c.id)))p.vinculadas++;
+  else p.pendientes.push({id:c.id,fecha:c.fecha,hora:horaAgenda(c.hora)});
+ }
+ const filas=[...porPaciente.values()];
+ const totales={pacientes:filas.length,rgpd:0,fisio:0,completos:0,realizadas:0,vinculadas:0,sinVinculo:0,revisar:0,pendientes:0,sinPaciente};
+ for(const p of filas){
+  if(!p.rgpd)totales.rgpd++;if(!p.fisio)totales.fisio++;if(p.rgpd&&p.fisio)totales.completos++;
+  totales.realizadas+=p.realizadas;totales.vinculadas+=p.vinculadas;totales.pendientes+=p.pendientes.length;totales.sinVinculo+=p.sinVinculo;totales.revisar+=p.revisar;
+  p.pendientes.sort((a,b)=>(b.fecha+b.hora).localeCompare(a.fecha+a.hora));
+ }
+ filas.sort((a,b)=>Number(!b.rgpd||!b.fisio||b.pendientes.length>0)-Number(!a.rgpd||!a.fisio||a.pendientes.length>0)||a.nombre.localeCompare(b.nombre,"es"));
+ return {filas,totales,desde,hasta};
+}
+async function filasDocsAMR(tabla,cols,filtros,epoch,cid,rev){
+ const filas=[];let ultimo=null;
+ for(;;){
+  if(!vigenciaDocsAMR(epoch,cid,rev))throw Error("La sesión o consulta ha cambiado.");
+  let q=sb.from(tabla).select(cols).eq("clinica_id",cid);
+  for(const [op,...args] of filtros)q=q[op](...args);
+  if(ultimo!==null)q=q.gt("id",ultimo);
+  const r=await q.order("id",{ascending:true}).limit(500);
+  if(!vigenciaDocsAMR(epoch,cid,rev))throw Error("La sesión o consulta ha cambiado.");
+  if(r.error)throw r.error;
+  const lote=r.data||[];if(!lote.length)break;
+  filas.push(...lote);const siguiente=lote.at(-1).id;if(siguiente===ultimo||siguiente==null)throw Error("No se pudo completar la lectura paginada.");
+  ultimo=siguiente;
+ }
+ return filas;
+}
+function limpiarDocsAMR(eliminar=false){
+ revDocsAMR++;datosDocsAMR=null;cargandoDocsAMR=false;abriendoDocsAMR=false;limiteDocsAMR=30;
+ if(eliminar){document.getElementById("documentosSec")?.remove();document.getElementById("amrDocsNav")?.remove();return}
+ document.getElementById("amrDocsVista")?.replaceChildren();
+ const estado=document.getElementById("amrDocsEstado"),boton=document.getElementById("amrDocsActualizar");
+ if(estado)estado.textContent="Pulsa Actualizar para consultar la documentación.";if(boton)boton.disabled=false;
+}
+function initDocsAMR(){
+ const dash=document.getElementById("dashboard");if(!dash)return;
+ if(!puedeDocsAMR()){limpiarDocsAMR(true);return}
+ if(!document.getElementById("documentosSec")){
+  const sec=document.createElement("section");sec.id="documentosSec";sec.className="section";
+  sec.innerHTML='<header class="topbar"><div><h1>Control documental</h1><p>Consentimiento, protección de datos y firmas de sesiones.</p></div><button type="button" class="btn" id="amrDocsActualizar">Actualizar</button></header><div class="card amr-centro-mutua"><p class="amr-report-note">Consentimientos: todo el historial. Sesiones realizadas y firmas: periodo indicado.</p><div class="amr-monthly-controls"><label>Sesiones desde<input id="amrDocsDesde" type="date"></label><label>Hasta<input id="amrDocsHasta" type="date"></label></div><div class="amr-centro-filtros"><label>Buscar paciente<input type="search" id="amrDocsBuscar" placeholder="Nombre del paciente" autocomplete="off"></label><label>Tipo<select id="amrDocsTipo"><option value="todos">Todos</option><option value="privado">Privados</option><option value="fraternidad">Fraternidad</option></select></label><label>Situación<select id="amrDocsFiltro"><option value="pendientes">Por revisar</option><option value="todos">Todos</option><option value="rgpd">Sin RGPD registrado</option><option value="fisio">Sin consentimiento registrado</option><option value="sesiones">Sesiones sin firma vinculada</option><option value="historicas">Firmas sin vincular o por revisar</option><option value="registrados">Ambos documentos registrados</option></select></label></div><p id="amrDocsEstado" role="status" aria-live="polite">Pulsa Actualizar para consultar la documentación.</p><div id="amrDocsVista"></div></div>';
+  dash.after(sec);
+  const hoy=hoyCierreAMR(),desde=document.getElementById("amrDocsDesde"),hasta=document.getElementById("amrDocsHasta");
+  desde.value=inicioRevisionAsistenciaAMR(hoy);desde.max=hoy;hasta.value=hoy;hasta.max=hoy;
+  for(const el of [desde,hasta])el.addEventListener("change",()=>{limpiarDocsAMR();cargarDocsAMR()});
+  document.getElementById("amrDocsActualizar").onclick=cargarDocsAMR;
+  for(const id of ["amrDocsBuscar","amrDocsTipo","amrDocsFiltro"])document.getElementById(id).addEventListener(id==="amrDocsBuscar"?"input":"change",()=>{limiteDocsAMR=30;renderDocsAMR()});
+ }
+ const nav=document.querySelector("nav");
+ if(nav&&!document.getElementById("amrDocsNav")){
+  const button=document.createElement("button");button.type="button";button.id="amrDocsNav";button.textContent="Documentación";button.onclick=abrirDocsAMR;
+  const anterior=[...nav.querySelectorAll("button")].find(x=>(x.getAttribute("onclick")||"").includes("showSection('legal'"));if(anterior)anterior.after(button);else nav.append(button);
+ }
+}
+function abrirDocsAMR(){
+ if(!puedeDocsAMR())return;showSection("documentosSec",document.getElementById("amrDocsNav"));cargarDocsAMR();
+}
+async function cargarDocsAMR(){
+ if(!puedeDocsAMR()||cargandoDocsAMR||abriendoDocsAMR)return;
+ const epoch=accessEpoch,cid=clinicaId(),rev=++revDocsAMR;
+ const estado=document.getElementById("amrDocsEstado"),vista=document.getElementById("amrDocsVista"),btn=document.getElementById("amrDocsActualizar");
+ datosDocsAMR=null;cargandoDocsAMR=true;limiteDocsAMR=30;
+ if(vista)vista.replaceChildren();if(btn)btn.disabled=true;if(estado)estado.textContent="Consultando registros de la clínica...";
+ const vigente=()=>vigenciaDocsAMR(epoch,cid,rev);
+ try{
+  const {desde,hasta}=limitesRevisionAsistenciaAMR(document.getElementById("amrDocsDesde")?.value||"",document.getElementById("amrDocsHasta")?.value||"");
+  if(!desde)throw Error("Indica la fecha de inicio del periodo de sesiones.");
+  const fechas=[["gte","fecha",desde],["lte","fecha",hasta]],firma=[["not","firma","is",null],["neq","firma",""]];
+  const [ps,docs,firmas,cs]=await Promise.all([
+   filasDocsAMR("pacientes","id,nombre,tipo_paciente",[],epoch,cid,rev),
+   filasDocsAMR("consentimientos","id,paciente_id,tipo,fecha,created_at,aceptado",[["in","tipo",["rgpd","fisio"]],["eq","aceptado",true],...firma],epoch,cid,rev),
+   filasDocsAMR("firmas_sesiones","id,cita_id,paciente_id,fecha,hora,confirmado",[...fechas,["eq","confirmado",true],...firma],epoch,cid,rev),
+   filasDocsAMR("citas","id,paciente_id,fecha,hora,estado",[...fechas,["eq","estado","Realizada"]],epoch,cid,rev)
+  ]);
+  if(!vigente())return;
+  datosDocsAMR=prepararDocsAMR(ps,docs,firmas,cs,desde,hasta);
+  renderDocsAMR();if(estado)estado.textContent="Actualizado: "+new Date().toLocaleString("es-ES",{timeZone:"Europe/Madrid"})+".";
+ }catch(e){if(vigente()&&estado)estado.textContent="No se pudo consultar la documentación. Comprueba las fechas y la conexión y vuelve a intentarlo."}
+ finally{if(vigente()){cargandoDocsAMR=false;if(btn)btn.disabled=false}}
+}
+function renderDocsAMR(){
+ if(!puedeDocsAMR()||!datosDocsAMR)return;
+ const box=document.getElementById("amrDocsVista");if(!box)return;
+ const {filas,totales:t,desde,hasta}=datosDocsAMR;
+ const q=textoBusquedaAgenda(document.getElementById("amrDocsBuscar")?.value||""),tipo=document.getElementById("amrDocsTipo")?.value||"todos",filtro=document.getElementById("amrDocsFiltro")?.value||"pendientes";
+ const condiciones={todos:()=>true,pendientes:p=>!p.rgpd||!p.fisio||p.pendientes.length>0||p.sinVinculo>0||p.revisar>0,rgpd:p=>!p.rgpd,fisio:p=>!p.fisio,sesiones:p=>p.pendientes.length>0,historicas:p=>p.sinVinculo>0||p.revisar>0,registrados:p=>!!p.rgpd&&!!p.fisio};
+ const filtradas=filas.filter(p=>(condiciones[filtro]||condiciones.pendientes)(p)&&(tipo==="todos"||p.tipo===tipo)&&(!q||q.split(/\s+/).every(part=>textoBusquedaAgenda(p.nombre).includes(part))));
+ const kpis=[["Pacientes con ambos documentos registrados",t.completos],["Sin RGPD registrado",t.rgpd],["Sin consentimiento registrado",t.fisio],["Sesiones realizadas sin firma vinculada",t.pendientes],["Firmas sin cita vinculada",t.sinVinculo],["Firmas con vínculo por revisar",t.revisar]];
+ box.innerHTML='<div class="amr-report-kpis">'+kpis.map(([n,v])=>'<div><small>'+n+'</small><b>'+v+'</b></div>').join("")+'</div><p class="amr-report-note">'+filtradas.length+' de '+t.pacientes+' pacientes · sesiones del '+fechaFactura(desde)+' al '+fechaFactura(hasta)+'. '+t.vinculadas+' de '+t.realizadas+' sesiones con una firma vinculada coincidente. '+(t.sinPaciente?t.sinPaciente+' citas sin ficha disponible. ':'')+'Los indicadores comprueban registros con aceptación/confirmación y archivo de firma no vacío; no verifican su contenido, vigencia o validez legal. Las firmas históricas sin cita no se asignan automáticamente.</p>'+(filtradas.length?'<div class="amr-pendientes-list" id="amrDocsLista"></div>':'<p class="amr-pendientes-empty">No hay pacientes que coincidan con los filtros.</p>');
+ const lista=document.getElementById("amrDocsLista");if(!lista)return;
+ for(const p of filtradas.slice(0,limiteDocsAMR)){
+  const item=document.createElement("div");item.className="amr-pendientes-item";
+  const info=document.createElement("div");info.className="amr-pendientes-info";
+  const nombre=document.createElement("b");nombre.textContent=p.nombre;
+  const tipoTexto=document.createElement("small");tipoTexto.textContent=p.tipo==="fraternidad"?"Fraternidad":p.tipo==="privado"?"Privado":"Sin clasificar";
+  info.append(nombre,tipoTexto);
+  for(const [k,label] of [["rgpd","Protección de datos"],["fisio","Consentimiento informado"]]){
+   const tag=document.createElement("span");tag.className="amr-pendientes-tag "+(p[k]?"privado":"revisar");tag.textContent=label+": "+(p[k]?"Registrado · "+fechaRegistroDocsAMR(p[k].fecha):"No consta aceptación con archivo de firma");info.append(tag);
+  }
+  const sesiones=document.createElement("small");sesiones.textContent=p.vinculadas+" de "+p.realizadas+" sesiones realizadas con firma vinculada. "+p.sinVinculo+" firmas sin cita; "+p.revisar+" vínculos por revisar.";info.append(sesiones);
+  if(p.pendientes.length){
+   const det=document.createElement("details"),sum=document.createElement("summary");sum.textContent=p.pendientes.length+" sesiones realizadas sin firma vinculada";det.append(sum);
+   for(const s of p.pendientes){const row=document.createElement("div");row.textContent=fechaFactura(s.fecha)+" · "+(s.hora||"Sin hora");det.append(row)}info.append(det);
+  }
+  const acciones=document.createElement("div");acciones.className="amr-pendientes-actions";
+  if(!esSupervisor()){
+   for(const [k,label] of [["rgpd","Abrir RGPD"],["fisio","Abrir consentimiento"]]){
+    if(p[k])continue;const b=document.createElement("button");b.type="button";b.className="btn light";b.textContent=label;b.onclick=()=>abrirPacienteDocsAMR(p,k,b);acciones.append(b);
+   }
+  }
+  const ver=document.createElement("button");ver.type="button";ver.className="btn light";ver.textContent="Abrir módulo legal";ver.onclick=()=>abrirPacienteDocsAMR(p,"rgpd",ver);acciones.append(ver);
+  item.append(info,acciones);lista.append(item);
+ }
+ if(limiteDocsAMR<filtradas.length){const b=document.createElement("button");b.type="button";b.className="btn light";b.textContent="Mostrar más";b.onclick=()=>{limiteDocsAMR+=30;renderDocsAMR()};box.append(b)}
+}
+function hayBorradorDocsAMR(){
+ if(legalAcepta.checked||legalNotas.value.trim())return true;
+ const c=document.getElementById("firmaCanvas");if(!c||!c.width||!c.height)return false;
+ try{const pix=c.getContext("2d").getImageData(0,0,c.width,c.height).data;for(let i=3;i<pix.length;i+=4)if(pix[i])return true;return false}catch{return true}
+}
+async function abrirPacienteDocsAMR(p,tipo,boton){
+ if(!puedeDocsAMR()||guardandoLegal||cargandoDocsAMR||abriendoDocsAMR||!datosDocsAMR?.filas.includes(p)||!["rgpd","fisio"].includes(tipo))return;
+ const epoch=accessEpoch,cid=clinicaId(),rev=revDocsAMR,vigente=()=>vigenciaDocsAMR(epoch,cid,rev);
+ abriendoDocsAMR=true;if(boton)boton.disabled=true;
+ try{
+  const result=await sb.from("pacientes").select("*").eq("clinica_id",cid).eq("id",p.id).single();
+  if(!vigente()||guardandoLegal)return;
+  if(result.error||!result.data||String(result.data.id)!==String(p.id)||String(result.data.clinica_id)!==String(cid))throw Error("La ficha no está disponible. Actualiza la lista.");
+  const mismo=String(legalPaciente.value)===String(p.id)&&legalTipo.value===tipo;
+  if(!mismo&&hayBorradorDocsAMR()&&!confirm("Hay un documento en preparación. ¿Descartar ese borrador sin guardar y abrir el documento seleccionado?"))return;
+  if(!mismo){clearFirma();legalNotas.value="";legalAcepta.checked=false}
+  pacientes=[...pacientes.filter(y=>String(y.id)!==String(p.id)),result.data];
+  const nav=[...document.querySelectorAll("nav button")].find(x=>(x.getAttribute("onclick")||"").includes("showSection('legal'"));
+  showSection("legal",nav);
+  legalPaciente.value=String(p.id);legalTipo.value=tipo;renderLegalDoc();renderLegalHistory();
+ }catch(e){if(vigente())alert(e.message||"No se pudo abrir la ficha.")}
+ finally{if(vigente()){abriendoDocsAMR=false;if(boton)boton.disabled=false}}
 }
