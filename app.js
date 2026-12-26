@@ -6,6 +6,7 @@ let tratamientosMutua=[],mutuaSeleccionada=null,mutuaPlan=null,guardandoMutua=fa
 const rolesPermitidos=["admin","fisio","recepcion","supervisor"];
 function limpiarAcceso(){
  accessEpoch++;
+ limpiarPanelCobrosAMR(true);
  revisionResumenMensual++;resumenMensualEnCurso=false;document.getElementById('amrResumenMensual')?.remove();document.getElementById('amrResumenInicio')?.remove();
  filtrosCalendario={busqueda:'',tipo:'todos',estado:'todos'};document.getElementById('amrFiltrosInicio')?.remove();document.getElementById('amrFiltrosAgenda')?.remove();
  festivosOficiales=[];bloqueosAgenda=[];festivosCargados=false;bloqueosCargados=false;const cierrePanel=document.getElementById('amrCierresAgenda');if(cierrePanel){cierrePanel.open=false;cierrePanel.hidden=true;document.getElementById('amrBloqueosContenido')?.replaceChildren();}document.getElementById('amrAgendaCalendar')?.replaceChildren();document.getElementById('amrLeyendaInicio')?.replaceChildren();document.getElementById('amrLeyendaAgenda')?.replaceChildren();
@@ -166,6 +167,7 @@ async function loadCloud(){
  }
  pacientes=p.data||[];citas=c.data||[];consentimientos=co.data||[];firmasSesiones=fs.data||[];historias=h.data||[];facturas=f.data||[];
  usuariosClinica=u.data||[];logsSistema=l.data||[];tratamientosMutua=t.data||[];
+ limpiarPanelCobrosAMR();
  festivosCargados=!fe.error;bloqueosCargados=!bl.error;festivosOficiales=fe.error?[]:(fe.data||[]);bloqueosAgenda=bl.error?[]:(bl.data||[]);
  selectedPacienteId=pacientes.some(p=>p.id==selectedPacienteId)?selectedPacienteId:(pacientes[0]?.id||null);
  render();aplicarPermisosVisuales();renderUsuariosClinica();renderLogsSistema();
@@ -182,7 +184,7 @@ function showSection(id, btn){
 }
 
 function render(){
- initResumenMensual();initCobrosAgenda();actualizarCobrosAgenda();initQuitarCita();actualizarQuitarCita();initAgendaBloqueos();renderBloqueosAgenda();initMutuaUI();renderMutuaPaciente();
+ initResumenMensual();initPanelCobrosAMR();initCobrosAgenda();actualizarCobrosAgenda();initQuitarCita();actualizarQuitarCita();initAgendaBloqueos();renderBloqueosAgenda();initMutuaUI();renderMutuaPaciente();
  renderSesionesPaciente(document.getElementById("pacienteId")?.value);
  fillSelects(); renderDashboard(); renderCalendar(); renderToday(); renderCitas(); renderPacientes(); renderLegalHistory(); loadHistoriaToForm(); renderFacturas();
 }
@@ -1669,4 +1671,123 @@ function pdfResumenMensualAMR(r){
  for(let k=1;k<objects.length;k++)out+=String(offsets[k]).padStart(10,"0")+" 00000 n \n";
  out+="trailer\n<< /Size "+objects.length+" /Root 1 0 R >>\nstartxref\n"+xref+"\n%%EOF\n";
  return Uint8Array.from(out,c=>c.charCodeAt(0));
+}
+
+
+/* ===== Centro de cobros pendientes: consulta actual y navegación a los flujos existentes ===== */
+let revisionPendientesAMR=0,pendientesAMR=null,cargandoPendientesAMR=false,abriendoPendienteAMR=false,limitePendientesAMR=30;
+function limpiarPanelCobrosAMR(eliminar=false){
+ revisionPendientesAMR++;pendientesAMR=null;cargandoPendientesAMR=false;abriendoPendienteAMR=false;limitePendientesAMR=30;
+ const panel=document.getElementById("amrPendientesPanel");
+ if(eliminar){panel?.remove();document.getElementById("amrPendientesInicio")?.remove();return}
+ if(!panel)return;
+ const vista=document.getElementById("amrPendientesVista"),estado=document.getElementById("amrPendientesEstado"),btn=document.getElementById("amrPendientesActualizar");
+ vista?.replaceChildren();if(estado)estado.textContent="Pulsa Actualizar cobros para consultar el saldo actual.";if(btn)btn.disabled=false;
+}
+function prepararPendientesAMR(sesiones,facturasMutua,pacientesMin){
+ const pacientesPorId=new Map(pacientesMin.map(p=>[String(p.id),p])),filas=[];
+ for(const c of sesiones){
+  if(c.estado!=="Realizada"||c.estado_pago==="pagado"||c.tratamiento_mutua_id!=null)continue;
+  const p=pacientesPorId.get(String(c.paciente_id)),importe=centimosResumenAMR(c.precio),privado=p?.tipo_paciente==="privado";
+  const confirmado=privado&&c.estado_pago==="pendiente"&&importe!==null;
+  const detalle=!p?"Paciente no disponible":!privado?"Tipo de paciente o expediente por revisar":importe===null?"Importe sin verificar":c.estado_pago!=="pendiente"?"Estado de pago sin verificar":"Pendiente de pago";
+  filas.push({id:c.id,pacienteId:c.paciente_id,nombre:p?.nombre||"Paciente no disponible",fecha:c.fecha||"",ref:"Sesión",clase:confirmado?"privado":"revisar",origen:"cita",importe,detalle,abrible:privado});
+ }
+ for(const f of facturasMutua){
+  if(f.tratamiento_mutua_id==null||f.estado_cobro!=="pendiente")continue;
+  const p=pacientesPorId.get(String(f.paciente_id)),b=centimosResumenAMR(f.total),r=centimosResumenAMR(f.retencion_irpf),n=centimosResumenAMR(f.total_liquido);
+  const correcto=b!==null&&r!==null&&n!==null&&b-r===n;
+  filas.push({id:f.id,pacienteId:f.paciente_id,nombre:p?.nombre||"Paciente no disponible",fecha:f.fecha||"",ref:"Factura "+(f.numero||"sin número"),clase:correcto?"mutua":"revisar",origen:"factura",importe:correcto?n:null,detalle:correcto?"Fraternidad · líquido pendiente":"Importe de factura sin verificar",abrible:true});
+ }
+ filas.sort((x,y)=>(x.fecha||"9999").localeCompare(y.fecha||"9999")||String(x.nombre).localeCompare(String(y.nombre),"es")||String(x.id).localeCompare(String(y.id)));
+ const totales={privado:{n:0,centimos:0},mutua:{n:0,centimos:0},revisar:{n:0,centimos:0}};
+ for(const f of filas){totales[f.clase].n++;if(f.clase!=="revisar")totales[f.clase].centimos+=f.importe}
+ return {filas,totales};
+}
+function initPanelCobrosAMR(){
+ const sec=document.getElementById("facturas"),dash=document.getElementById("dashboard");if(!sec)return;
+ if(!puedeResumenMensual()){limpiarPanelCobrosAMR(true);return}
+ if(!document.getElementById("amrPendientesPanel")){
+  const card=document.createElement("div");card.id="amrPendientesPanel";card.className="card amr-monthly-report amr-pendientes-panel";
+  card.innerHTML='<div class="cardHead"><div><h2>Cobros pendientes</h2><p>Sesiones privadas realizadas y facturas de Fraternidad pendientes de cobro.</p></div></div><div class="amr-pendientes-controls"><button type="button" class="btn" id="amrPendientesActualizar">Actualizar cobros</button><label>Buscar<input id="amrPendientesBuscar" type="search" placeholder="Paciente o factura" autocomplete="off"></label><label>Tipo<select id="amrPendientesTipo"><option value="todos">Todos</option><option value="privado">Privados</option><option value="mutua">Fraternidad</option><option value="revisar">Por verificar</option></select></label></div><p id="amrPendientesEstado" role="status" aria-live="polite">Pulsa Actualizar cobros para consultar el saldo actual.</p><div id="amrPendientesVista"></div>';
+  const resumen=document.getElementById("amrResumenMensual");if(resumen)resumen.after(card);else sec.prepend(card);
+  document.getElementById("amrPendientesActualizar").onclick=cargarPendientesAMR;
+  for(const id of ["amrPendientesBuscar","amrPendientesTipo"]){const el=document.getElementById(id);el.addEventListener(id==="amrPendientesBuscar"?"input":"change",()=>{limitePendientesAMR=30;renderPendientesAMR()})}
+ }
+ if(dash&&!document.getElementById("amrPendientesInicio")){
+  const top=dash.querySelector(".topbar");if(top){const b=document.createElement("button");b.type="button";b.id="amrPendientesInicio";b.className="btn light";b.textContent="Cobros pendientes";b.onclick=()=>{showSection("facturas");document.getElementById("amrPendientesPanel")?.scrollIntoView?.({behavior:"smooth",block:"start"});cargarPendientesAMR()};top.appendChild(b)}
+ }
+}
+function vigenciaPendientesAMR(epoch,cid,rev){return epoch===accessEpoch&&clinicaActiva?.id===cid&&rev===revisionPendientesAMR&&puedeResumenMensual()}
+async function cargarPendientesAMR(){
+ if(!puedeResumenMensual()||cargandoPendientesAMR||abriendoPendienteAMR)return;
+ const epoch=accessEpoch,cid=clinicaId(),rev=++revisionPendientesAMR;
+ const status=document.getElementById("amrPendientesEstado"),btn=document.getElementById("amrPendientesActualizar"),vista=document.getElementById("amrPendientesVista");
+ pendientesAMR=null;cargandoPendientesAMR=true;limitePendientesAMR=30;
+ if(vista)vista.replaceChildren();if(btn)btn.disabled=true;if(status)status.textContent="Consultando saldos pendientes de la clínica...";
+ try{
+  const [sesiones,fs,ps]=await Promise.all([
+   filasResumenAMR("citas","id,paciente_id,fecha,estado,precio,estado_pago,tratamiento_mutua_id",[["eq","estado","Realizada"],["is","tratamiento_mutua_id",null]],epoch,cid),
+   filasResumenAMR("facturas","id,paciente_id,numero,fecha,tratamiento_mutua_id,estado_cobro,total,retencion_irpf,total_liquido",[["eq","estado_cobro","pendiente"]],epoch,cid),
+   filasResumenAMR("pacientes","id,nombre,tipo_paciente",[],epoch,cid)
+  ]);
+  if(!vigenciaPendientesAMR(epoch,cid,rev))return;
+  pendientesAMR=prepararPendientesAMR(sesiones,fs,ps);renderPendientesAMR();
+  if(status)status.textContent="Actualizado: "+new Date().toLocaleString("es-ES",{timeZone:"Europe/Madrid"})+".";
+ }catch(e){if(vigenciaPendientesAMR(epoch,cid,rev)&&status)status.textContent="No se pudo consultar el saldo: "+(e.message||"error de conexión")+". Reintenta."}
+ finally{if(vigenciaPendientesAMR(epoch,cid,rev)){cargandoPendientesAMR=false;if(btn)btn.disabled=false}}
+}
+function renderPendientesAMR(){
+ const box=document.getElementById("amrPendientesVista");if(!box)return;
+ if(!puedeResumenMensual()||!pendientesAMR){box.replaceChildren();return}
+ const {filas,totales:t}=pendientesAMR,q=textoBusquedaAgenda(document.getElementById("amrPendientesBuscar")?.value||""),tipo=document.getElementById("amrPendientesTipo")?.value||"todos";
+ const filtradas=filas.filter(f=>(tipo==="todos"||f.clase===tipo)&&(!q||q.split(" ").every(part=>textoBusquedaAgenda(f.nombre+" "+f.ref+" "+f.detalle).includes(part))));
+ const kpis=[["Privados pendientes",t.privado],["Fraternidad pendiente (líquido)",t.mutua],["Total pendiente conocido",{n:t.privado.n+t.mutua.n,centimos:t.privado.centimos+t.mutua.centimos}]];
+ box.innerHTML='<div class="amr-report-kpis">'+kpis.map(([label,valor])=>'<div><small>'+escapeFactura(label)+'</small><b>'+eurosResumenAMR(valor.centimos)+'</b><small>'+valor.n+' registros</small></div>').join("")+'</div><p class="amr-report-note">Se excluyen las sesiones de expedientes de Fraternidad para evitar sumar la factura dos veces. No se incluyen expedientes sin facturar ni facturas privadas independientes. El estado es el actual, no el saldo de un cierre histórico.</p>'+
+ (t.revisar.n?'<p class="amr-report-warning" role="status">'+t.revisar.n+' registros requieren revisión y no se suman al saldo.</p>':"")+
+ '<p class="amr-report-note">'+filtradas.length+' resultados · primero los más antiguos</p>'+
+ (filtradas.length?'<div class="amr-pendientes-list" id="amrPendientesLista"></div>':'<p class="amr-pendientes-empty">'+(filas.length?"No hay coincidencias con los filtros.":"No hay cobros pendientes ni pagos sin verificar en los registros consultados.")+'</p>');
+ const lista=document.getElementById("amrPendientesLista");if(!lista)return;
+ for(const f of filtradas.slice(0,limitePendientesAMR)){
+  const item=document.createElement("div");item.className="amr-pendientes-item";
+  const info=document.createElement("div");info.className="amr-pendientes-info";
+  const nombre=document.createElement("b");nombre.textContent=f.nombre;
+  const fecha=document.createElement("small");fecha.textContent=(f.fecha?fechaFactura(f.fecha):"Sin fecha")+" · "+f.ref;
+  const estado=document.createElement("span");estado.className="amr-pendientes-tag "+f.clase;estado.textContent=f.detalle;info.append(nombre,fecha,estado);
+  const right=document.createElement("div");right.className="amr-pendientes-actions";
+  const precio=document.createElement("b");precio.textContent=f.importe===null?"Por verificar":eurosResumenAMR(f.importe);right.append(precio);
+  if(f.abrible){const b=document.createElement("button");b.type="button";b.className="btn light";b.textContent=f.origen==="factura"?"Abrir factura":"Abrir sesión";b.onclick=()=>abrirPendienteAMR(f,b);right.append(b)}
+  if(esAdmin()&&f.clase==="mutua"){const b=document.createElement("button");b.type="button";b.className="btn";b.textContent="Registrar cobro";b.onclick=()=>abrirPendienteAMR(f,b,true);right.append(b)}
+  item.append(info,right);lista.append(item);
+ }
+ if(limitePendientesAMR<filtradas.length){const b=document.createElement("button");b.type="button";b.className="btn light";b.textContent="Mostrar más";b.onclick=()=>{limitePendientesAMR+=30;renderPendientesAMR()};box.append(b)}
+}
+async function abrirPendienteAMR(f,boton,cobrar=false){
+ if(!puedeResumenMensual()||abriendoPendienteAMR||cargandoPendientesAMR||!pendientesAMR||!pendientesAMR.filas.includes(f)||!f.abrible)return;
+ if(cobrar&&(!esAdmin()||f.clase!=="mutua"))return;
+ const epoch=accessEpoch,cid=clinicaId(),rev=revisionPendientesAMR;
+ const vigente=()=>vigenciaPendientesAMR(epoch,cid,rev);
+ abriendoPendienteAMR=true;if(boton)boton.disabled=true;
+ try{
+  const tabla=f.origen==="factura"?"facturas":"citas";
+  const r=await sb.from(tabla).select("*").eq("clinica_id",cid).eq("id",f.id).single();
+  if(!vigente())return;
+  const x=r.data;if(r.error||!x||x.clinica_id!==cid)throw Error("El registro ya no está disponible.");
+  if(tabla==="facturas"){
+   if(x.tratamiento_mutua_id==null||x.estado_cobro!=="pendiente")throw Error("La factura ya no está pendiente. Actualiza la lista.");
+   if(cobrar){
+    const bruto=centimosResumenAMR(x.total),irpf=centimosResumenAMR(x.retencion_irpf),liquido=centimosResumenAMR(x.total_liquido);
+    if(bruto===null||irpf===null||liquido===null||bruto-irpf!==liquido)throw Error("Revisa los importes de esta factura antes de cobrar.");
+   }
+   facturas=[x,...facturas.filter(y=>String(y.id)!==String(x.id))];
+   if(cobrar){await cobrarFacturaMutua(x.id)}else{abrirFacturaMutua(x.id);document.getElementById("facturaPreview")?.scrollIntoView?.({behavior:"smooth",block:"start"})}
+  }else{
+   if(x.estado!=="Realizada"||x.estado_pago==="pagado"||x.tratamiento_mutua_id!=null)throw Error("La sesión ha cambiado. Actualiza la lista.");
+   const p=await sb.from("pacientes").select("*").eq("clinica_id",cid).eq("id",x.paciente_id).single();if(!vigente())return;
+   if(p.error||!p.data||p.data.clinica_id!==cid||p.data.tipo_paciente!=="privado")throw Error("El paciente o su tipo ha cambiado. Actualiza la lista.");
+   pacientes=[...pacientes.filter(y=>String(y.id)!==String(p.data.id)),p.data];citas=[...citas.filter(y=>String(y.id)!==String(x.id)),x];
+   editCita(x.id);document.getElementById("citaFormTitulo")?.scrollIntoView?.({behavior:"smooth",block:"start"});
+  }
+ }catch(e){if(vigente())alert(e.message||"No se pudo abrir el registro. Actualiza la lista.")}
+ finally{if(vigente()){abriendoPendienteAMR=false;if(boton)boton.disabled=false}}
 }
