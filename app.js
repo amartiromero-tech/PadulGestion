@@ -6,7 +6,7 @@ let tratamientosMutua=[],mutuaSeleccionada=null,mutuaPlan=null,guardandoMutua=fa
 const rolesPermitidos=["admin","fisio","recepcion","supervisor"];
 function limpiarAcceso(){
  accessEpoch++;
- limpiarPanelCobrosAMR(true);limpiarCentroMutuaAMR(true);limpiarCierreDiarioAMR(true);limpiarRevisionAsistenciaAMR(true);limpiarDocsAMR(true);
+ limpiarPanelCobrosAMR(true);limpiarCentroMutuaAMR(true);limpiarCierreDiarioAMR(true);limpiarRevisionAsistenciaAMR(true);limpiarDocsAMR(true);limpiarGastosAMR(true);
  revisionResumenMensual++;resumenMensualEnCurso=false;document.getElementById('amrResumenMensual')?.remove();document.getElementById('amrResumenInicio')?.remove();
  filtrosCalendario={busqueda:'',tipo:'todos',estado:'todos'};document.getElementById('amrFiltrosInicio')?.remove();document.getElementById('amrFiltrosAgenda')?.remove();
  festivosOficiales=[];bloqueosAgenda=[];festivosCargados=false;bloqueosCargados=false;const cierrePanel=document.getElementById('amrCierresAgenda');if(cierrePanel){cierrePanel.open=false;cierrePanel.hidden=true;document.getElementById('amrBloqueosContenido')?.replaceChildren();}document.getElementById('amrAgendaCalendar')?.replaceChildren();document.getElementById('amrLeyendaInicio')?.replaceChildren();document.getElementById('amrLeyendaAgenda')?.replaceChildren();
@@ -167,7 +167,7 @@ async function loadCloud(){
  }
  pacientes=p.data||[];citas=c.data||[];consentimientos=co.data||[];firmasSesiones=fs.data||[];historias=h.data||[];facturas=f.data||[];
  usuariosClinica=u.data||[];logsSistema=l.data||[];tratamientosMutua=t.data||[];
- limpiarPanelCobrosAMR();limpiarCentroMutuaAMR();limpiarCierreDiarioAMR();limpiarRevisionAsistenciaAMR();limpiarDocsAMR();
+ limpiarPanelCobrosAMR();limpiarCentroMutuaAMR();limpiarCierreDiarioAMR();limpiarRevisionAsistenciaAMR();limpiarDocsAMR();limpiarGastosAMR();
  festivosCargados=!fe.error;bloqueosCargados=!bl.error;festivosOficiales=fe.error?[]:(fe.data||[]);bloqueosAgenda=bl.error?[]:(bl.data||[]);
  selectedPacienteId=pacientes.some(p=>p.id==selectedPacienteId)?selectedPacienteId:(pacientes[0]?.id||null);
  render();aplicarPermisosVisuales();renderUsuariosClinica();renderLogsSistema();
@@ -184,7 +184,7 @@ function showSection(id, btn){
 }
 
 function render(){
- initResumenMensual();initPanelCobrosAMR();initCentroMutuaAMR();initCierreDiarioAMR();initRevisionAsistenciaAMR();initDocsAMR();initCobrosAgenda();actualizarCobrosAgenda();initQuitarCita();actualizarQuitarCita();initAgendaBloqueos();renderBloqueosAgenda();initMutuaUI();renderMutuaPaciente();
+ initResumenMensual();initPanelCobrosAMR();initCentroMutuaAMR();initCierreDiarioAMR();initRevisionAsistenciaAMR();initDocsAMR();initGastosAMR();initCobrosAgenda();actualizarCobrosAgenda();initQuitarCita();actualizarQuitarCita();initAgendaBloqueos();renderBloqueosAgenda();initMutuaUI();renderMutuaPaciente();
  renderSesionesPaciente(document.getElementById("pacienteId")?.value);
  fillSelects(); renderDashboard(); renderCalendar(); renderToday(); renderCitas(); renderPacientes(); renderLegalHistory(); loadHistoriaToForm(); renderFacturas();
 }
@@ -1170,10 +1170,10 @@ async function cargarUsuariosClinica(){
 }
 
 const seccionesRol={
- admin:["dashboard","agenda","revisionAsistenciaSec","pacientes","fraternidadSec","historia","legal","documentosSec","facturas","whatsappPro","iaClinica","configClinica","usuariosSec","auditoriaSec"],
+ admin:["dashboard","agenda","revisionAsistenciaSec","pacientes","fraternidadSec","historia","legal","documentosSec","facturas","gastosSec","whatsappPro","iaClinica","configClinica","usuariosSec","auditoriaSec"],
  fisio:["dashboard","agenda","revisionAsistenciaSec","pacientes","historia","legal","documentosSec","whatsappPro","iaClinica"],
  recepcion:["dashboard","agenda","pacientes","facturas","whatsappPro"],
- supervisor:["dashboard","agenda","revisionAsistenciaSec","pacientes","fraternidadSec","historia","legal","documentosSec","facturas","whatsappPro","iaClinica","auditoriaSec"]
+ supervisor:["dashboard","agenda","revisionAsistenciaSec","pacientes","fraternidadSec","historia","legal","documentosSec","facturas","gastosSec","whatsappPro","iaClinica","auditoriaSec"]
 };
 function puedeVerSeccion(id){return (seccionesRol[rolActual()]||[]).includes(id)}
 function aplicarPermisosVisuales(){
@@ -1660,7 +1660,7 @@ async function ejecutarResumenAMR(descargar){
  finally{if(vigente()){resumenMensualEnCurso=false;botones.forEach(el=>{if(el)el.disabled=false})}}
 }
 /* Small self-contained PDF 1.4 writer: standard Helvetica/WinAnsi, no external service or patient identifiers. */
-function pdfResumenMensualAMR(r,arqueo=null){
+function pdfResumenMensualAMR(r,arqueo=null,balance=null){
  const W=595.28,H=841.89,M=42,ancho=W-2*M,teal="0.05 0.39 0.40",ink="0.12 0.20 0.25",muted="0.30 0.37 0.42",pale="0.91 0.96 0.96",stripe="0.96 0.97 0.98";
  const pages=[];let ops=[];
  const esc=s=>String(s??"").normalize("NFC").replace(/\u20ac/g,"\x80").replace(/[\u2013\u2014]/g,"-").replace(/[^\x20-\xff]/g,"?").replace(/([\\()])/g,"\\$1");
@@ -1678,7 +1678,28 @@ function pdfResumenMensualAMR(r,arqueo=null){
   rule(y);return y;
  };
  const g=r.grupos,i=r.incidencias,f=r.facturasMutua,t=r.tarjeta,format=n=>cifraResumenAMR(n);
- if(arqueo!==null){
+ if(balance!==null){
+  const b=balance,t=b.total;
+  header("Balance mensual de cobros y gastos",r.titulo+"  |  Consulta: "+r.generado);
+  rect(M,110,ancho,58,pale);
+  const kpis=[["Cobros registrados",r.totalCobrado],["Gastos pagados",t.pagado],["Balance registrado",b.balance]];
+  kpis.forEach(([label,n],j)=>{const x=M+10+j*ancho/3;txt(label,x,130,9,true,teal);txt(eurosResumenAMR(n),x,152,16,true,ink)});
+  txt("Gastos del mes pendientes de pago: "+eurosResumenAMR(t.pendiente),M,192,11,true);
+  txt("Gastos por categoría (EUR)",M,221,13,true,teal);
+  const rows=categoriasGastoAMR.map(([k,n])=>[n,format(b.grupos[k].registrado),format(b.grupos[k].pagado),format(b.grupos[k].pendiente)]);
+  rows.push(["TOTAL",format(t.registrado),format(t.pagado),format(t.pendiente)]);
+  table(["Categoría","Registrados","Pagados mes","Pendientes"],rows,[ancho-255,85,85,85],232,20,9);
+  txt("Criterios del balance",M,540,12,true,teal);
+  ["Balance de tesorería registrado: cobros por fecha de pago menos gastos pagados.",
+   "Fraternidad se incluye por el líquido de las facturas cobradas; no se duplica.",
+   "Registrados y pendientes: gastos del mes según fecha de registro y estado actual.",
+   "Pagados: por fecha de pago, incluidos gastos de meses anteriores.",
+   "Anulados excluidos. Comisiones de tarjeta: registra el gasto real en su categoría.",
+   "No se deduce automáticamente una comisión estimada. No es el beneficio fiscal.",
+   "Solo incluye movimientos registrados en AMR, no sustituye la contabilidad oficial."].forEach((line,j)=>txt(line,M,561+j*15,9,false,muted));
+  if(t.incidencias||Object.values(i).some(Boolean))txt("Hay registros con datos por revisar; revisa el informe mensual de cobros.",M,693,9,true,"0.60 0.18 0.12");
+  footer(1,1);
+ }else if(arqueo!==null){
   header("Cierre diario de cobros",r.titulo+"  |  Consulta: "+r.generado);
   rect(M,110,ancho,49,pale);txt("COBRADO EN LA FECHA",M+12,127,9,true,teal);txt(eurosResumenAMR(r.totalCobrado),M+12,149,20,true,teal);
   txt("Sesiones realizadas: "+g.realizadas.n,W-M-12,128,9,false,muted,"right");txt("Pendientes de pago: "+g.pendientes.n+" · "+eurosResumenAMR(g.pendientes.centimos),W-M-12,149,10,true,ink,"right");
@@ -2489,4 +2510,218 @@ async function abrirPacienteDocsAMR(p,tipo,boton){
   legalPaciente.value=String(p.id);legalTipo.value=tipo;renderLegalDoc();renderLegalHistory();
  }catch(e){if(vigente())alert(e.message||"No se pudo abrir la ficha.")}
  finally{if(vigente()){abriendoDocsAMR=false;if(boton)boton.disabled=false}}
+}
+
+/* ===== Gastos y balance mensual: gestión financiera aislada por clínica ===== */
+const categoriasGastoAMR=[["alquiler","Alquiler / hipoteca"],["suministros","Luz, agua y suministros"],["material","Material fungible"],["equipamiento","Equipamiento"],["personal","Personal"],["autonomos","Autónomos / Seguridad Social"],["seguros","Seguros"],["mantenimiento","Mantenimiento y limpieza"],["software","Software y comunicaciones"],["comisiones","Comisiones bancarias / Softpay"],["impuestos","Impuestos y tasas"],["otros","Otros gastos"]];
+const metodosGastoAMR=[["efectivo","Efectivo"],["bizum","Bizum"],["tarjeta","Tarjeta"],["transferencia","Transferencia"],["domiciliacion","Domiciliación"],["otros","Otro"]];
+const colsGastoAMR="id,clinica_id,fecha,categoria,concepto,proveedor,referencia,importe_centimos,fecha_pago,metodo_pago,anulado,revision";
+let clinicaFormGastosAMR=null;
+let revGastosAMR=0,datosGastosAMR=null,cargandoGastosAMR=false,escribiendoGastoAMR=false,limiteGastosAMR=40,editGastoAMR=null,draftGastoAMR=null;
+function puedeGastosAMR(){return !!clinicaActiva?.id&&["admin","supervisor"].includes(rolActual())&&puedeVerSeccion("gastosSec")}
+function puedeEscribirGastosAMR(){return puedeGastosAMR()&&esAdmin()}
+function vigenteGastosAMR(epoch,cid,rev){return epoch===accessEpoch&&String(clinicaActiva?.id)===String(cid)&&rev===revGastosAMR&&puedeGastosAMR()}
+function importeGastoAMR(raw){
+ const s=String(raw??"").trim();if(!/^\d{1,8}(?:[.,]\d{1,2})?$/.test(s))throw Error("Introduce un importe mayor de cero, con hasta dos decimales (ej. 19,50).");
+ const [ent,dec=""]=s.replace(",",".").split("."),n=Number(ent)*100+Number(dec.padEnd(2,"0"));
+ if(n<=0||!Number.isSafeInteger(n)||n>9999999999)throw Error("Importe no válido.");return n;
+}
+function validarGastoAMR(raw){
+ const fecha=validarDiaCierreAMR(raw.fecha),concepto=String(raw.concepto??"").trim(),proveedor=String(raw.proveedor??"").trim(),referencia=String(raw.referencia??"").trim();
+ if(!categoriasGastoAMR.some(([k])=>k===raw.categoria))throw Error("Selecciona una categoría de gasto.");
+ if(!concepto||concepto.length>200||proveedor.length>120||referencia.length>100)throw Error("Indica el concepto (máximo 200 caracteres) y comprueba proveedor y referencia.");
+ if(!["pendiente","pagado"].includes(raw.estado))throw Error("Selecciona el estado del gasto.");
+ let fecha_pago=null,metodo_pago=null;
+ if(raw.estado==="pagado"){
+  fecha_pago=validarDiaCierreAMR(raw.fecha_pago);
+  if(fecha_pago<fecha)throw Error("La fecha de pago no puede ser anterior a la fecha del gasto.");
+  if(!metodosGastoAMR.some(([k])=>k===raw.metodo_pago))throw Error("Selecciona la forma de pago.");
+  metodo_pago=raw.metodo_pago;
+ }
+ return {fecha,categoria:raw.categoria,concepto,proveedor,referencia,importe_centimos:importeGastoAMR(raw.importe),fecha_pago,metodo_pago};
+}
+function prepararBalanceGastosAMR(mes,emitidos,pagados,resumen){
+ const l=limitesMesAMR(mes),enMes=d=>typeof d==="string"&&d>=l.inicio&&d<l.fin;
+ const unicos=new Map([...emitidos,...pagados].map(g=>[String(g.id),g]));
+ const grupos=Object.fromEntries(categoriasGastoAMR.map(([k])=>[k,{registrado:0,pagado:0,pendiente:0,n:0}]));
+ const total={registrado:0,pagado:0,pendiente:0,anulados:0,incidencias:0};
+ const filas=[];
+ for(const g of unicos.values()){
+  const n=Number(g.importe_centimos),enFecha=enMes(g.fecha),enPago=enMes(g.fecha_pago);
+  if(!enFecha&&!enPago)continue;
+  if(!Number.isSafeInteger(n)||n<=0||!grupos[g.categoria]){total.incidencias++;continue}
+  filas.push(g);
+  if(g.anulado){total.anulados++;continue}
+  const bucket=grupos[g.categoria];
+  if(enFecha){bucket.registrado+=n;total.registrado+=n;bucket.n++;if(!g.fecha_pago){bucket.pendiente+=n;total.pendiente+=n}}
+  if(enPago){bucket.pagado+=n;total.pagado+=n}
+ }
+ filas.sort((a,b)=>String(b.fecha_pago&&enMes(b.fecha_pago)?b.fecha_pago:b.fecha).localeCompare(String(a.fecha_pago&&enMes(a.fecha_pago)?a.fecha_pago:a.fecha))||String(a.id).localeCompare(String(b.id)));
+ const balance=resumen.totalCobrado-total.pagado;
+ return {...l,filas,grupos,total,resumen,balance};
+}
+function gastoElAMR(k){return document.getElementById("amrGasto"+k)}
+function limpiarGastosAMR(eliminar=false){
+ revGastosAMR++;datosGastosAMR=null;cargandoGastosAMR=false;limiteGastosAMR=40;
+ if(eliminar){clinicaFormGastosAMR=null;editGastoAMR=null;draftGastoAMR=null;escribiendoGastoAMR=false;document.getElementById("gastosSec")?.remove();document.getElementById("amrGastosNav")?.remove();return}
+ gastoElAMR("Vista")?.replaceChildren();
+ const estado=gastoElAMR("Aviso"),btn=gastoElAMR("Actualizar"),pdf=gastoElAMR("PDF");
+ if(estado)estado.textContent="Pulsa Actualizar para consultar el mes.";if(btn)btn.disabled=escribiendoGastoAMR;if(pdf)pdf.disabled=true;
+}
+function formularioGastoNuevoAMR(){
+ editGastoAMR=null;draftGastoAMR=null;
+ for(const k of ["Concepto","Proveedor","Referencia","Importe"])if(gastoElAMR(k))gastoElAMR(k).value="";
+ for(const k of ["Fecha","FechaPago"])if(gastoElAMR(k)){gastoElAMR(k).value=hoyCierreAMR();gastoElAMR(k).max=hoyCierreAMR()}
+ if(gastoElAMR("Categoria"))gastoElAMR("Categoria").value="";
+ if(gastoElAMR("Estado"))gastoElAMR("Estado").value="pendiente";
+ if(gastoElAMR("Metodo"))gastoElAMR("Metodo").value="";
+ if(gastoElAMR("Titulo"))gastoElAMR("Titulo").textContent="Registrar gasto";
+ actualizarPagoGastoAMR();
+}
+function actualizarPagoGastoAMR(){
+ const paid=gastoElAMR("Estado")?.value==="pagado";
+ const box=gastoElAMR("PagoCampos");if(box){box.hidden=!paid;box.style.display=paid?"":"none"}
+}
+function bloqueoFormularioGastoAMR(valor){
+ for(const k of ["Fecha","Categoria","Concepto","Proveedor","Referencia","Importe","Estado","FechaPago","Metodo","Guardar","Nuevo","Mes","Actualizar"])if(gastoElAMR(k))gastoElAMR(k).disabled=valor;
+ const pdf=gastoElAMR("PDF");if(pdf)pdf.disabled=valor||!datosGastosAMR;
+}
+function initGastosAMR(){
+ const dash=document.getElementById("dashboard");if(!dash)return;
+ if(!puedeGastosAMR()){limpiarGastosAMR(true);return}
+ if(clinicaFormGastosAMR!==null&&clinicaFormGastosAMR!==String(clinicaActiva.id))limpiarGastosAMR(true);
+ clinicaFormGastosAMR=String(clinicaActiva.id);
+ if(!document.getElementById("gastosSec")){
+  const sec=document.createElement("section");sec.id="gastosSec";sec.className="section";
+  const opts=(lst,placeholder)=>'<option value="">'+placeholder+'</option>'+lst.map(([k,n])=>'<option value="'+k+'">'+escapeFactura(n)+'</option>').join("");
+  sec.innerHTML='<header class="topbar"><div><h1>Control de gastos</h1><p>Pagos, gastos pendientes y balance mensual registrado.</p></div></header><div class="card amr-centro-mutua" id="amrGastoForm"><h2 id="amrGastoTitulo">Registrar gasto</h2><div class="amr-centro-filtros"><label>Fecha del gasto<input type="date" id="amrGastoFecha"></label><label>Categoría<select id="amrGastoCategoria">'+opts(categoriasGastoAMR,"Seleccionar categoría")+'</select></label><label>Importe (€)<input type="text" inputmode="decimal" id="amrGastoImporte" placeholder="0,00" maxlength="11"></label></div><div class="amr-centro-filtros"><label>Concepto<input id="amrGastoConcepto" maxlength="200" placeholder="Ej. Alquiler diciembre" autocomplete="off"></label><label>Proveedor (opcional)<input id="amrGastoProveedor" maxlength="120" autocomplete="off"></label><label>N.º justificante (opcional)<input id="amrGastoReferencia" maxlength="100" autocomplete="off"></label></div><div class="amr-centro-filtros"><label>Estado<select id="amrGastoEstado"><option value="pendiente">Pendiente de pago</option><option value="pagado">Pagado</option></select></label></div><div class="amr-centro-filtros" id="amrGastoPagoCampos" hidden><label>Fecha de pago<input id="amrGastoFechaPago" type="date"></label><label>Forma de pago<select id="amrGastoMetodo">'+opts(metodosGastoAMR,"Seleccionar forma de pago")+'</select></label></div><div class="amr-pendientes-actions"><button type="button" class="btn" id="amrGastoGuardar">Guardar gasto</button><button type="button" class="btn light" id="amrGastoNuevo">Nuevo / limpiar</button></div><p id="amrGastoFormAviso" role="status" aria-live="polite"></p></div><div class="card amr-centro-mutua"><div class="amr-monthly-controls"><label>Mes<input id="amrGastoMes" type="month"></label><button type="button" class="btn light" id="amrGastoActualizar">Actualizar</button><button type="button" class="btn" id="amrGastoPDF" disabled>Descargar PDF</button></div><div class="amr-centro-filtros"><label>Buscar gasto<input id="amrGastoBuscar" type="search" placeholder="Concepto, proveedor o justificante" autocomplete="off"></label><label>Categoría<select id="amrGastoFiltroCategoria"><option value="todos">Todas</option>'+categoriasGastoAMR.map(([k,n])=>'<option value="'+k+'">'+escapeFactura(n)+'</option>').join("")+'</select></label><label>Estado<select id="amrGastoFiltro"><option value="todos">Todos</option><option value="pagado">Pagados</option><option value="pendiente">Pendientes</option><option value="anulado">Anulados</option></select></label></div><p id="amrGastoAviso" role="status" aria-live="polite"></p><div id="amrGastoVista"></div></div>';
+  dash.after(sec);
+  gastoElAMR("Mes").value=hoyCierreAMR().slice(0,7);gastoElAMR("Mes").max=hoyCierreAMR().slice(0,7);gastoElAMR("Filtro").value="todos";gastoElAMR("FiltroCategoria").value="todos";
+  formularioGastoNuevoAMR();
+  gastoElAMR("Estado").addEventListener("change",actualizarPagoGastoAMR);
+  gastoElAMR("Guardar").onclick=guardarGastoAMR;
+  gastoElAMR("Nuevo").onclick=()=>{if(!escribiendoGastoAMR&&(!hayBorradorGastoAMR()||confirm("¿Descartar los cambios de este formulario?"))){formularioGastoNuevoAMR();gastoElAMR("FormAviso").textContent=""}};
+  gastoElAMR("Actualizar").onclick=cargarGastosAMR;
+  gastoElAMR("PDF").onclick=descargarBalanceGastosAMR;
+  gastoElAMR("Mes").addEventListener("change",()=>{limpiarGastosAMR();cargarGastosAMR()});
+  for(const k of ["Buscar","Filtro","FiltroCategoria"])gastoElAMR(k).addEventListener(k==="Buscar"?"input":"change",()=>{limiteGastosAMR=40;renderGastosAMR()});
+ }
+ const form=gastoElAMR("Form");if(form){form.hidden=!puedeEscribirGastosAMR();form.style.display=puedeEscribirGastosAMR()?"":"none"}
+ const nav=document.querySelector("nav");
+ if(nav&&!document.getElementById("amrGastosNav")){
+  const b=document.createElement("button");b.type="button";b.id="amrGastosNav";b.textContent="Gastos";b.onclick=abrirGastosAMR;
+  const anterior=[...nav.querySelectorAll("button")].find(x=>(x.getAttribute("onclick")||"").includes("showSection('facturas'"));if(anterior)anterior.after(b);else nav.append(b);
+ }
+}
+function abrirGastosAMR(){if(!puedeGastosAMR())return;showSection("gastosSec",document.getElementById("amrGastosNav"));cargarGastosAMR()}
+async function cargarGastosAMR(){
+ if(!puedeGastosAMR()||cargandoGastosAMR||escribiendoGastoAMR)return;
+ const epoch=accessEpoch,cid=clinicaId(),rev=++revGastosAMR,vigente=()=>vigenteGastosAMR(epoch,cid,rev);
+ const estado=gastoElAMR("Aviso"),vista=gastoElAMR("Vista"),btn=gastoElAMR("Actualizar"),pdf=gastoElAMR("PDF");
+ datosGastosAMR=null;cargandoGastosAMR=true;limiteGastosAMR=40;vista?.replaceChildren();if(btn)btn.disabled=true;if(pdf)pdf.disabled=true;if(estado)estado.textContent="Consultando los gastos y cobros del mes...";
+ try{
+  const mes=gastoElAMR("Mes")?.value||"",l=limitesMesAMR(mes);if(mes>hoyCierreAMR().slice(0,7))throw Error("Selecciona un mes no posterior al actual.");
+  const [emitidos,pagados,resumen]=await Promise.all([
+   filasResumenAMR("gastos_clinica",colsGastoAMR,[["gte","fecha",l.inicio],["lt","fecha",l.fin]],epoch,cid),
+   filasResumenAMR("gastos_clinica",colsGastoAMR,[["eq","anulado",false],["gte","fecha_pago",l.inicio],["lt","fecha_pago",l.fin]],epoch,cid),
+   consultarResumenAMR(mes,epoch,cid)
+  ]);
+  if(!vigente())return;datosGastosAMR=prepararBalanceGastosAMR(mes,emitidos,pagados,resumen);renderGastosAMR();
+  if(pdf)pdf.disabled=false;if(estado)estado.textContent="Actualizado: "+resumen.generado+".";
+ }catch(e){if(vigente()&&estado)estado.textContent="No se pudo consultar el mes: "+(e.message||"error de conexión")}
+ finally{if(vigente()){cargandoGastosAMR=false;if(btn)btn.disabled=false}}
+}
+function estadoGastoAMR(g){return g.anulado?"anulado":g.fecha_pago?"pagado":"pendiente"}
+function renderGastosAMR(){
+ if(!puedeGastosAMR()||!datosGastosAMR)return;
+ const box=gastoElAMR("Vista");if(!box)return;
+ const r=datosGastosAMR,t=r.total,fmt=eurosResumenAMR;
+ const busq=textoBusquedaAgenda(gastoElAMR("Buscar")?.value||""),cat=gastoElAMR("FiltroCategoria")?.value||"todos",estado=gastoElAMR("Filtro")?.value||"todos";
+ const filtradas=r.filas.filter(g=>(cat==="todos"||g.categoria===cat)&&(estado==="todos"||estadoGastoAMR(g)===estado)&&(!busq||busq.split(/\s+/).every(term=>textoBusquedaAgenda(g.concepto+" "+g.proveedor+" "+g.referencia).includes(term))));
+ const kpis=[["Cobros registrados",r.resumen.totalCobrado],["Gastos pagados en el mes",t.pagado],["Balance de cobros y pagos",r.balance],["Gastos del mes pendientes",t.pendiente]];
+ const categorias=categoriasGastoAMR.map(([k,n])=>[n,fmt(r.grupos[k].registrado),fmt(r.grupos[k].pagado),fmt(r.grupos[k].pendiente)]);
+ categorias.push(["TOTAL",fmt(t.registrado),fmt(t.pagado),fmt(t.pendiente)]);
+ box.innerHTML='<div class="amr-report-kpis">'+kpis.map(([n,v])=>'<div><small>'+n+'</small><b>'+fmt(v)+'</b></div>').join("")+'</div><p class="amr-report-note">Balance de tesorería de '+escapeFactura(r.titulo)+': cobros registrados (Fraternidad por líquido) menos gastos pagados. Registra aquí las comisiones reales de Softpay; no se descuentan automáticamente. No incluye ingresos o gastos que no se hayan registrado. No es el beneficio fiscal.</p>'+((t.incidencias||Object.values(r.resumen.incidencias).some(Boolean))?'<p role="status">Hay registros contables por revisar en los informes de cobros o gastos. Comprueba los importes y fechas antes de usar este balance.</p>':'')+'<h3>Gastos por categoría</h3>'+tablaCierreAMR(["Categoría","Registrados","Pagados en el mes","Pendientes del mes"],categorias)+'<p class="amr-report-note">Registrados y pendientes: por fecha del gasto y estado actual. Pagados: por fecha de pago, incluso si el gasto es de un mes anterior. Los anulados no suman.</p><h3>Movimientos · '+filtradas.length+'</h3>'+(filtradas.length?'<div class="amr-pendientes-list" id="amrGastoLista"></div>':'<p class="amr-pendientes-empty">No hay gastos para esta selección.</p>');
+ const lista=gastoElAMR("Lista");if(!lista)return;
+ for(const g of filtradas.slice(0,limiteGastosAMR)){
+  const item=document.createElement("div");item.className="amr-pendientes-item";
+  const info=document.createElement("div");info.className="amr-pendientes-info";
+  const concepto=document.createElement("b");concepto.textContent=g.concepto+" · "+fmt(Number(g.importe_centimos));
+  const detalle=document.createElement("small");detalle.textContent=fechaFactura(g.fecha)+" · "+(categoriasGastoAMR.find(([k])=>k===g.categoria)?.[1]||g.categoria)+(g.proveedor?" · "+g.proveedor:"")+(g.referencia?" · Ref. "+g.referencia:"");
+  const tag=document.createElement("span");tag.className="amr-pendientes-tag "+(g.anulado?"revisar":g.fecha_pago?"privado":"mutua");tag.textContent=g.anulado?"Anulado":g.fecha_pago?"Pagado "+fechaFactura(g.fecha_pago)+" · "+(metodosGastoAMR.find(([k])=>k===g.metodo_pago)?.[1]||"Sin forma de pago"):"Pendiente de pago";
+  info.append(concepto,detalle,tag);
+  const acciones=document.createElement("div");acciones.className="amr-pendientes-actions";
+  if(puedeEscribirGastosAMR()&&!g.anulado){
+   const add=(nombre,fn,clase="btn light")=>{const b=document.createElement("button");b.type="button";b.className=clase;b.textContent=nombre;b.disabled=escribiendoGastoAMR;b.onclick=fn;acciones.append(b)};
+   add("Editar",()=>editarGastoAMR(g,false));if(!g.fecha_pago)add("Registrar pago",()=>editarGastoAMR(g,true),"btn");add("Anular",()=>anularGastoAMR(g));
+  }
+  item.append(info,acciones);lista.append(item);
+ }
+ if(limiteGastosAMR<filtradas.length){const b=document.createElement("button");b.type="button";b.className="btn light";b.textContent="Mostrar más";b.onclick=()=>{limiteGastosAMR+=40;renderGastosAMR()};box.append(b)}
+}
+function hayBorradorGastoAMR(){return !!editGastoAMR||!!draftGastoAMR||["Concepto","Proveedor","Referencia","Importe","Categoria"].some(k=>!!gastoElAMR(k)?.value)}
+function editarGastoAMR(g,pagar=false){
+ if(!puedeEscribirGastosAMR()||escribiendoGastoAMR||cargandoGastosAMR||!datosGastosAMR?.filas.includes(g)||g.anulado)return;
+ if(hayBorradorGastoAMR()&&!confirm("El formulario contiene un borrador. ¿Descartarlo y abrir el gasto seleccionado?"))return;
+ editGastoAMR=g;draftGastoAMR=null;
+ for(const [k,v] of [["Fecha",g.fecha],["Categoria",g.categoria],["Concepto",g.concepto],["Proveedor",g.proveedor],["Referencia",g.referencia],["Importe",(Number(g.importe_centimos)/100).toFixed(2).replace(".",",")],["Estado",g.fecha_pago||pagar?"pagado":"pendiente"],["FechaPago",g.fecha_pago||hoyCierreAMR()],["Metodo",g.metodo_pago||""]])gastoElAMR(k).value=v??"";
+ gastoElAMR("Titulo").textContent=pagar?"Registrar pago del gasto":"Editar gasto";
+ gastoElAMR("FormAviso").textContent="Revisa los datos y pulsa Guardar gasto.";actualizarPagoGastoAMR();gastoElAMR("Form")?.scrollIntoView?.({behavior:"smooth",block:"start"});
+}
+function leerGastoAMR(){
+ const raw={};for(const [k,n] of [["Fecha","fecha"],["Categoria","categoria"],["Concepto","concepto"],["Proveedor","proveedor"],["Referencia","referencia"],["Importe","importe"],["Estado","estado"],["FechaPago","fecha_pago"],["Metodo","metodo_pago"]])raw[n]=gastoElAMR(k)?.value;
+ return validarGastoAMR(raw);
+}
+function mismoGastoAMR(a,b){return !!a&&Object.keys(b).every(k=>String(a[k]??"")===String(b[k]??""))}
+async function guardarGastoAMR(){
+ if(!puedeEscribirGastosAMR()||escribiendoGastoAMR||clinicaFormGastosAMR!==String(clinicaActiva.id))return;
+ const estado=gastoElAMR("FormAviso");let data;
+ try{data=leerGastoAMR()}catch(e){if(estado)estado.textContent=e.message;return}
+ const epoch=accessEpoch,cid=clinicaId(),edit=editGastoAMR;
+ if(edit&&String(edit.clinica_id)!==String(cid)){if(estado)estado.textContent="La clínica ha cambiado. Abre de nuevo el gasto.";return}
+ // Stable UUID survives an ambiguous network response, preventing a second insert on retry.
+ if(!edit&&!draftGastoAMR){try{draftGastoAMR=crypto.randomUUID()}catch{if(estado)estado.textContent="Abre la aplicación desde una conexión HTTPS actualizada.";return}}
+ const id=edit?.id||draftGastoAMR;
+ const vigente=()=>epoch===accessEpoch&&String(clinicaActiva?.id)===String(cid)&&puedeEscribirGastosAMR();
+ escribiendoGastoAMR=true;bloqueoFormularioGastoAMR(true);renderGastosAMR();if(estado)estado.textContent="Guardando en la nube...";
+ let guardado=false;
+ try{
+  let result;
+  if(edit)result=await sb.from("gastos_clinica").update(data).eq("id",id).eq("clinica_id",cid).eq("revision",edit.revision).eq("anulado",false).select(colsGastoAMR).single();
+  else result=await sb.from("gastos_clinica").insert({...data,id,clinica_id:cid}).select(colsGastoAMR).single();
+  if(!vigente())return;
+  if(!edit&&result.error?.code==="23505"){
+   const existente=await sb.from("gastos_clinica").select(colsGastoAMR).eq("id",id).eq("clinica_id",cid).single();
+   if(!vigente())return;
+   if(!existente.error&&!existente.data?.anulado&&mismoGastoAMR(existente.data,data))result=existente;
+  }
+  if(result.error||String(result.data?.id)!==String(id)||String(result.data?.clinica_id)!==String(cid)||!mismoGastoAMR(result.data,data))throw Error(edit?"El gasto no se ha confirmado o cambió desde otro dispositivo. Actualiza el listado y abre el registro antes de volver a guardar.":"No se ha podido confirmar el gasto. Revisa el listado y, si no aparece, reintenta desde este mismo formulario.");
+  guardado=true;formularioGastoNuevoAMR();
+  const actual=gastoElAMR("Mes").value,fechaMes=data.fecha.slice(0,7),pagoMes=data.fecha_pago?.slice(0,7);
+  if(actual!==fechaMes&&actual!==pagoMes)gastoElAMR("Mes").value=pagoMes||fechaMes;
+  limpiarGastosAMR();if(estado)estado.textContent="Gasto guardado correctamente.";
+ }catch(e){if(vigente()&&estado)estado.textContent=e.message||"No se pudo confirmar. Conserva este formulario y revisa el listado antes de reintentar."}
+ finally{if(vigente()){escribiendoGastoAMR=false;bloqueoFormularioGastoAMR(false);renderGastosAMR();if(guardado)await cargarGastosAMR()}}
+}
+async function anularGastoAMR(g){
+ if(!puedeEscribirGastosAMR()||escribiendoGastoAMR||cargandoGastosAMR||!datosGastosAMR?.filas.includes(g)||g.anulado)return;
+ if(!confirm("¿Anular el gasto «"+g.concepto+"» de "+eurosResumenAMR(Number(g.importe_centimos))+"? Dejará de sumar en los balances, pero conservarás el registro."))return;
+ const epoch=accessEpoch,cid=clinicaId(),vigente=()=>epoch===accessEpoch&&String(clinicaActiva?.id)===String(cid)&&puedeEscribirGastosAMR();
+ escribiendoGastoAMR=true;bloqueoFormularioGastoAMR(true);renderGastosAMR();let ok=false;
+ const estado=gastoElAMR("FormAviso");
+ try{
+  const r=await sb.from("gastos_clinica").update({anulado:true}).eq("id",g.id).eq("clinica_id",cid).eq("revision",g.revision).eq("anulado",false).select(colsGastoAMR).single();
+  if(!vigente())return;
+  if(r.error||String(r.data?.id)!==String(g.id)||String(r.data?.clinica_id)!==String(cid)||r.data.anulado!==true)throw Error("No se pudo confirmar la anulación. Actualiza los gastos y revisa su estado.");
+  ok=true;if(editGastoAMR?.id===g.id)formularioGastoNuevoAMR();limpiarGastosAMR();if(estado)estado.textContent="Gasto anulado; se conserva en el historial.";
+ }catch(e){if(vigente())alert(e.message)}
+ finally{if(vigente()){escribiendoGastoAMR=false;bloqueoFormularioGastoAMR(false);renderGastosAMR();if(ok)await cargarGastosAMR()}}
+}
+function descargarBalanceGastosAMR(){
+ if(!puedeGastosAMR()||!datosGastosAMR||cargandoGastosAMR||escribiendoGastoAMR)return;
+ try{
+  const r=datosGastosAMR,pdf=pdfResumenMensualAMR(r.resumen,null,r),url=URL.createObjectURL(new Blob([pdf],{type:"application/pdf"}));
+  const link=document.createElement("a");link.href=url;link.download="AMR-balance-gastos-"+r.mes+".pdf";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
+  gastoElAMR("Aviso").textContent="PDF generado. Revisa las descargas.";
+ }catch(e){gastoElAMR("Aviso").textContent="No se pudo generar el PDF."}
 }
