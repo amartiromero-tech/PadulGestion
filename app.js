@@ -4,7 +4,7 @@ let tratamientosMutua=[],mutuaSeleccionada=null,mutuaPlan=null,guardandoMutua=fa
 const rolesPermitidos=["admin","fisio","recepcion","supervisor"];
 function limpiarAcceso(){
  accessEpoch++;
- festivosOficiales=[];bloqueosAgenda=[];festivosCargados=false;bloqueosCargados=false;const cierrePanel=document.getElementById('amrCierresAgenda');if(cierrePanel){cierrePanel.open=false;cierrePanel.hidden=true;document.getElementById('amrBloqueosContenido')?.replaceChildren();}document.getElementById('amrAgendaCalendar')?.replaceChildren();
+ festivosOficiales=[];bloqueosAgenda=[];festivosCargados=false;bloqueosCargados=false;const cierrePanel=document.getElementById('amrCierresAgenda');if(cierrePanel){cierrePanel.open=false;cierrePanel.hidden=true;document.getElementById('amrBloqueosContenido')?.replaceChildren();}document.getElementById('amrAgendaCalendar')?.replaceChildren();document.getElementById('amrLeyendaInicio')?.replaceChildren();document.getElementById('amrLeyendaAgenda')?.replaceChildren();
  tratamientosMutua=[];mutuaSeleccionada=null;mutuaPlan=null;const mutua=document.getElementById('amrMutuaPanel');if(mutua){mutua.replaceChildren();mutua.hidden=true;}const tipo=document.getElementById('amrTipoPacienteBox');if(tipo)tipo.hidden=true;
  renderSesionesPaciente(null);
  const cobros=document.getElementById("amrCobros");if(cobros)cobros.hidden=true;
@@ -283,15 +283,32 @@ function accionesCitaCalendario(c){
  const puedeEditar=["admin","fisio","recepcion"].includes(rolActual())&&c.estado_pago!=="pagado"&&(!c.tratamiento_mutua_id||tratamientosMutua.some(t=>t.id==c.tratamiento_mutua_id&&t.estado==="activo"));
  return `<div class="event-actions"><button type="button" class="event-action event-edit" title="${puedeEditar?"Modificar cita":"Ver cita"}" aria-label="${puedeEditar?"Modificar cita":"Ver cita"}" onclick="event.stopPropagation();editarCitaCalendario(${id})">${puedeEditar?"Editar":"Ver"}</button>${citaPuedeQuitar(c)?`<button type="button" class="event-action event-cancel" title="Cancelar cita y liberar horario" aria-label="Cancelar cita" onclick="event.stopPropagation();retirarCita(${id},true)">Cancelar</button>`:""}</div>`;
 }
+/* ===== Identificación visual de citas ===== */
+function aspectoCitaCalendario(c,p=paciente(c.paciente_id)){
+ // An episode is the strongest evidence of the session's type. Do not infer a payment from its price.
+ const tipo=c.tratamiento_mutua_id||p?.tipo_paciente==="fraternidad"?"fraternidad":p?.tipo_paciente==="privado"?"privado":"sin-clasificar";
+ const tipoEtiqueta=tipo==="fraternidad"?"Fraternidad":tipo==="privado"?"Privado":"Sin clasificar";
+ let clase=tipo;
+ if(c.estado==="Realizada")clase=esRecepcion()?"realizada":c.estado_pago==="pagado"?"pagada":c.estado_pago==="pendiente"?"pendiente-pago":"sin-verificar";
+ if(c.estado==="Cancelada")clase="cancelada";
+ return {clase,tipo,tipoEtiqueta,estado:estadoSesion(c)};
+}
+function leyendaCalendario(cal,id){
+ const wrap=cal?.parentElement;if(!wrap||!wrap.parentElement)return;
+ let legend=document.getElementById(id);
+ if(!legend){legend=document.createElement("div");legend.id=id;legend.className="calendar-legend";legend.setAttribute("aria-label","Leyenda de colores de las citas");wrap.parentElement.insertBefore(legend,wrap)}
+ const items=[["privado","Privado"],["fraternidad","Fraternidad"],...(esRecepcion()?[["realizada","Realizada"]]:[["pagada","Realizada y pagada"],["pendiente-pago","Realizada pendiente de pago"],["sin-verificar","Pago sin verificar"]]),["cerrado","Horario cerrado"],["festivo","Festivo"]];
+ legend.innerHTML=items.map(([clase,label])=>`<span class="calendar-legend-item"><i class="calendar-legend-dot event--${clase}" aria-hidden="true"></i>${label}</span>`).join("");
+}
 function renderCalendar(){
  const start=monday(addDays(new Date(),weekOffset*7)); const days=[0,1,2,3,4,5,6].map(i=>addDays(start,i));
  weekLabel.textContent=`${days[0].toLocaleDateString("es-ES",{day:"2-digit",month:"short"})} - ${days[6].toLocaleDateString("es-ES",{day:"2-digit",month:"short",year:"numeric"})}`;
  const agendaWeek=document.getElementById("amrAgendaWeek");if(agendaWeek)agendaWeek.textContent=weekLabel.textContent;
  const hours=[]; for(let h=8;h<=20;h++)hours.push(String(h).padStart(2,"0")+":00");
  let out='<div class="calHead"></div>'; const today=localISO(new Date());
- days.forEach(d=>{const iso=localISO(d),fs=festivosDia(iso),bs=bloqueosDia(iso),full=bs.some(b=>!b.desde);const labels=[...fs.map(f=>f.nombre),...bs.map(b=>"Cerrado: "+etiquetaBloqueo(b)),...(!anioFestivosCompleto(iso.slice(0,4))?["Festivos sin actualizar"]:[])];out+=`<div class="calHead ${iso===today?'today':''}" style="${full?'background:#e5e0eb;color:#47375b;':fs.length?'background:#fce6e5;color:#8f2d2d;':bs.length?'background:#eee9f4;color:#47375b;':''}"><button type="button" title="Ver cierres de este día" onclick="abrirBloqueoAgenda('${iso}')" style="background:none;color:inherit;border:0;padding:0;cursor:pointer;font:inherit">${d.toLocaleDateString("es-ES",{weekday:"short",day:"2-digit",month:"short"})}</button><small>${iso}</small>${labels.map(x=>'<small style="white-space:normal;font-weight:650">'+escapeFactura(x)+'</small>').join('')}</div>`});
- hours.forEach(h=>{out+=`<div class="time">${h}</div>`; days.forEach(d=>{const iso=localISO(d),fs=festivosDia(iso),b=bloqueoCelda(iso,h);const arr=citas.filter(c=>c.estado!=="Cancelada"&&c.fecha===iso&&String(c.hora||"").slice(0,2)===h.slice(0,2));out+=`<div class="cell" style="${b?'background:repeating-linear-gradient(135deg,#e9e3ee99,#e9e3ee99 7px,#f6f1f999 7px,#f6f1f999 14px);':fs.length?'background:#fce6e566;':''}" onclick="abrirCeldaAgenda('${iso}','${h}')">`;if(b&&!arr.length)out+=`<small style="color:#594369;font-weight:600">${escapeFactura(b.desde?etiquetaBloqueo(b):"Cerrado")}</small>`;arr.forEach(c=>{const p=paciente(c.paciente_id);out+=`<div class="event" onclick="event.stopPropagation();editarCitaCalendario(${Number(c.id)})"><b>${escapeFactura(c.hora)} · ${escapeFactura(p.nombre||'Paciente')}</b><span>${escapeFactura(c.motivo||'Tratamiento')} · ${estadoSesion(c)}</span>${accionesCitaCalendario(c)}</div>`});out+='</div>'})});
- weeklyCalendar.innerHTML=out;const ag=document.getElementById('amrAgendaCalendar');if(ag)ag.innerHTML=out;
+ days.forEach(d=>{const iso=localISO(d),fs=festivosDia(iso),bs=bloqueosDia(iso),full=bs.some(b=>!b.desde);const labels=[...fs.map(f=>f.nombre),...bs.map(b=>"Cerrado: "+etiquetaBloqueo(b)),...(!anioFestivosCompleto(iso.slice(0,4))?["Festivos sin actualizar"]:[])];out+=`<div class="calHead ${iso===today?'today':''}" style="${full?'background:#e4e8ec;color:#405263;':fs.length?'background:#fce6e5;color:#8f2d2d;':bs.length?'background:#eef1f4;color:#405263;':''}"><button type="button" title="Ver cierres de este día" onclick="abrirBloqueoAgenda('${iso}')" style="background:none;color:inherit;border:0;padding:0;cursor:pointer;font:inherit">${d.toLocaleDateString("es-ES",{weekday:"short",day:"2-digit",month:"short"})}</button><small>${iso}</small>${labels.map(x=>'<small style="white-space:normal;font-weight:650">'+escapeFactura(x)+'</small>').join('')}</div>`});
+ hours.forEach(h=>{out+=`<div class="time">${h}</div>`; days.forEach(d=>{const iso=localISO(d),fs=festivosDia(iso),b=bloqueoCelda(iso,h);const arr=citas.filter(c=>c.estado!=="Cancelada"&&c.fecha===iso&&String(c.hora||"").slice(0,2)===h.slice(0,2));out+=`<div class="cell" style="${b?'background:repeating-linear-gradient(135deg,#dce1e699,#dce1e699 7px,#f7f8f999 7px,#f7f8f999 14px);':fs.length?'background:#fce6e566;':''}" onclick="abrirCeldaAgenda('${iso}','${h}')">`;if(b&&!arr.length)out+=`<small style="color:#405263;font-weight:600">${escapeFactura(b.desde?etiquetaBloqueo(b):"Cerrado")}</small>`;arr.forEach(c=>{const p=paciente(c.paciente_id),v=aspectoCitaCalendario(c,p);out+=`<div class="event event--${v.clase}" onclick="event.stopPropagation();editarCitaCalendario(${Number(c.id)})"><b>${escapeFactura(c.hora)} · ${escapeFactura(p.nombre||'Paciente')}</b><div class="event-type event-type--${v.tipo}">${v.tipoEtiqueta}</div><span class="event-status">${v.estado}</span><span class="event-reason">${escapeFactura(c.motivo||'Tratamiento')}</span>${accionesCitaCalendario(c)}</div>`});out+='</div>'})});
+ weeklyCalendar.innerHTML=out;leyendaCalendario(weeklyCalendar,"amrLeyendaInicio");const ag=document.getElementById('amrAgendaCalendar');if(ag){ag.innerHTML=out;leyendaCalendario(ag,"amrLeyendaAgenda")}
 }
 function renderToday(){const today=selectedDate; const arr=citas.filter(c=>c.estado!=="Cancelada"&&c.fecha===today).sort((a,b)=>String(a.hora).localeCompare(String(b.hora))); todayList.innerHTML=[...festivosDia(today).map(f=>"Festivo: "+f.nombre),...bloqueosDia(today).map(b=>"Cierre: "+etiquetaBloqueo(b)+" · "+b.motivo)].map(s=>`<div class="item" style="background:#fce6e5;color:#743b45">${escapeFactura(s)}</div>`).join("")+(arr.map(c=>citaItem(c)).join("")||"<p>No hay citas.</p>")}
 function estadoSesion(c){

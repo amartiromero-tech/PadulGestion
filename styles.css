@@ -252,3 +252,24 @@ textarea{min-height:90px} .search{margin-bottom:12px}
 .event-actions .event-cancel:hover,.event-actions .event-cancel:focus-visible{background:#ffe5e5;border-color:#b84b4b}
 .event-actions .event-action:focus-visible{outline:2px solid currentColor;outline-offset:2px}
 @media (pointer:coarse){.event-actions .event-action{min-height:40px}}
+
+/* AMR calendar: type stays visible, session outcome takes visual priority. */
+.calendar-legend{display:flex;flex-wrap:wrap;gap:8px 14px;margin:6px 0 12px;align-items:center;font-size:12px;color:#334155}
+.calendar-legend-item{display:inline-flex;align-items:center;gap:6px;min-height:20px}
+.calendar-legend-dot{display:inline-block;width:13px;height:13px;flex:0 0 13px;border:1px solid var(--event-accent,#64748b);background:var(--event-bg,#f1f5f9);border-radius:4px}
+.event--privado{--event-bg:#e7f2ff;--event-accent:#2670bb;--event-ink:#174b87}
+.event--fraternidad{--event-bg:#f0e9fb;--event-accent:#8053bd;--event-ink:#593689}
+.event--pagada{--event-bg:#e2f5e8;--event-accent:#23864b;--event-ink:#166435}
+.event--pendiente-pago{--event-bg:#fff0d9;--event-accent:#bf7519;--event-ink:#8b4b08}
+.event--sin-verificar{--event-bg:#f5f1e7;--event-accent:#9b803d;--event-ink:#685523}
+.event--realizada{--event-bg:#e5eef2;--event-accent:#4b7788;--event-ink:#365462}
+.event--sin-clasificar,.event--cancelada{--event-bg:#f0f3f6;--event-accent:#718096;--event-ink:#405263}
+.event--cerrado{--event-bg:#e4e8ec;--event-accent:#87919c}
+.event--festivo{--event-bg:#fce6e5;--event-accent:#b95c59}
+.event[class*="event--"]{background:var(--event-bg);border-color:var(--event-accent);border-inline-start-width:4px;color:var(--event-ink);padding:7px;overflow-wrap:anywhere}
+.event .event-type{width:fit-content;max-width:100%;margin:5px 0 3px;padding:2px 6px;border-radius:5px;font-weight:700;font-size:10px;line-height:1.35;white-space:normal}
+.event-type--privado{color:#174b87;background:#cfe4ff}
+.event-type--fraternidad{color:#593689;background:#e2d5f7}
+.event-type--sin-clasificar{color:#405263;background:#e0e5eb}
+.event .event-status{display:block;color:var(--event-ink);font-weight:750;font-size:11px;line-height:1.35}
+.event .event-reason{display:block;color:#475569;font-size:10px;line-height:1.35;margin-top:3px}
