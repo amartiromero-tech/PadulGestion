@@ -6,6 +6,7 @@ let tratamientosMutua=[],mutuaSeleccionada=null,mutuaPlan=null,guardandoMutua=fa
 const rolesPermitidos=["admin","fisio","recepcion","supervisor"];
 function limpiarAcceso(){
  accessEpoch++;
+ document.getElementById("amrEditorSesionFicha")?.remove?.();
  limpiarAnamnesisAMR(true);limpiarFichaClinicaAMR(true);limpiarVolanteMutuaAMR();hojaMutuaAMR=null;limpiarWaFichaAMR();contabilidadTabAMR="resumen";
  limpiarPanelCobrosAMR(true);limpiarCentroMutuaAMR(true);limpiarCierreDiarioAMR(true);limpiarRevisionAsistenciaAMR(true);limpiarDocsAMR(true);limpiarGastosAMR(true);
  revisionResumenMensual++;resumenMensualEnCurso=false;document.getElementById('amrResumenMensual')?.remove();document.getElementById('amrResumenInicio')?.remove();
@@ -586,11 +587,11 @@ function actualizarCobrosAgenda(){
  const mayRead=!!clinicaActiva&&["admin","fisio","supervisor"].includes(rolActual());
  box.hidden=!mayRead||citaEstado.value!=="Realizada";
  const isMutua=!!citaOriginal?.tratamiento_mutua_id,t=tratamientosMutua.find(x=>x.id==citaOriginal?.tratamiento_mutua_id);
- const paid=document.getElementById("amrPago").value==="pagado",locked=citaOriginal?.estado_pago==="pagado"||t?.estado==="alta",readonly=esSupervisor()||locked;
- document.getElementById("amrPago").disabled=readonly||isMutua;
+ const paid=document.getElementById("amrPago").value==="pagado",locked=citaOriginal?.estado_pago==="pagado"||t?.estado==="alta",corr=puedeCorregirCitaPagadaAMR(citaOriginal),readonly=esSupervisor()||locked&&!corr;
+ document.getElementById("amrPago").disabled=readonly||isMutua||corr;
  for(const id of ["amrMetodo","amrFechaPago"])document.getElementById(id).disabled=!paid||readonly||isMutua;
- for(const id of ["citaPaciente","citaFecha","citaHora","citaPrecio","citaEstado"])document.getElementById(id).disabled=readonly||(isMutua&&["citaPaciente","citaPrecio"].includes(id));
- document.getElementById("amrCobroAviso").textContent=isMutua?(locked?"Expediente cerrado. La sesión queda protegida.":"Fraternidad: se cobra la factura completa al terminar el tratamiento."):locked?"Cobro registrado. Los datos económicos y de asistencia quedan protegidos.":"";
+ for(const id of ["citaPaciente","citaFecha","citaHora","citaPrecio","citaEstado"])document.getElementById(id).disabled=readonly||(corr&&["citaPaciente","citaEstado"].includes(id))||(isMutua&&["citaPaciente","citaPrecio"].includes(id));
+ document.getElementById("amrCobroAviso").textContent=isMutua?(locked?"Expediente cerrado. La sesión queda protegida.":"Fraternidad: se cobra la factura completa al terminar el tratamiento."):corr?"Cobro registrado. Puedes corregir fecha, hora, importe o método con motivo y auditoría; no cambia el estado Pagada.":locked?"Cobro registrado. Los datos económicos y de asistencia quedan protegidos.":"";
  actualizarAsistenteSoftpayAMR();
 }
 function importeAsistenteSoftpayAMR(){
@@ -666,6 +667,13 @@ async function saveCita(){
  Object.assign(data,{estado_pago:pago,metodo_pago:metodo,fecha_pago:fecha});
  }
  if(!data.paciente_id)return alert("Selecciona paciente");
+ if(original?.estado_pago==="pagado"&&["fecha","hora","motivo","precio","metodo_pago","fecha_pago"].some(k=>String(data[k]??"")!==String(original[k]??""))){
+  if(!puedeCorregirCitaPagadaAMR(original))return alert("Solo administración puede corregir una sesión privada cobrada.");
+  if(data.paciente_id!=original.paciente_id||data.estado!==original.estado||data.estado_pago!=="pagado")return alert("No se cambia el paciente ni el estado de una sesión cobrada.");
+  if(data.fecha>hoyCierreAMR()||data.fecha_pago>hoyCierreAMR())return alert("La fecha de sesión y de cobro deben ser de hoy o anteriores.");
+  const motivo=prompt("Motivo de corrección del registro ya cobrado (se guarda en auditoría):");if(!motivo||motivo.trim().length<3||motivo.trim().length>500)return;
+  data.correccion_motivo=motivo.trim();data.correccion_at=new Date().toISOString();
+ }
  if(original&&original.estado!=="Cancelada"&&data.estado==="Cancelada"&&(original.estado==="Realizada"||original.estado_pago!=null||firmasSesiones.some(f=>f.cita_id==id)))return alert("No se puede cancelar una sesión realizada, firmada o con cobro registrado.");
  if(!data.fecha||!data.hora)return alert("Indica fecha y hora");
  const nuevoTramo=!original||original.fecha!==data.fecha||horaAgenda(original.hora)!==horaAgenda(data.hora)||original.estado==="Cancelada";
@@ -685,7 +693,7 @@ async function saveCita(){
      r=await sb.rpc("amr_recepcion_citas",{p_clinica_id:clinicaId(),p_accion:id?"modificar":"crear",p_datos:{...allowed,...(id?{id:Number(id)}:{})}});
    }else{
      let query=id?sb.from("citas").update(data).eq("id",Number(id)).eq("clinica_id",clinicaId()):sb.from("citas").insert(withClinica(data));
-     if(id&&original){for(const key of ["estado","estado_pago","metodo_pago","fecha_pago","paciente_id","fecha","hora","precio","tratamiento_mutua_id"]){query=original[key]==null?query.is(key,null):query.eq(key,original[key]);}}
+     if(id&&original){for(const key of ["estado","estado_pago","metodo_pago","fecha_pago","paciente_id","fecha","hora","precio","tratamiento_mutua_id",...(data.correccion_at?["correccion_at"]:[])]){query=original[key]==null?query.is(key,null):query.eq(key,original[key]);}}
      r=await query.select("id").single();
    }
    if(r.error){
@@ -897,10 +905,11 @@ function renderPacientes(){
 function renderSesionesPaciente(id){
  const box=document.getElementById("amrSesionesPaciente");if(!box)return;
  box.replaceChildren();const allowed=!!clinicaActiva&&["admin","fisio","supervisor"].includes(rolActual());const panel=document.getElementById("amrSesionesPanel");if(panel)panel.hidden=!allowed;if(!allowed||!id||!pacientes.some(p=>String(p.id)===String(id))){box.hidden=true;return;}box.hidden=false;
+ if(["admin","fisio"].includes(rolActual())&&!paciente(id).archivado_at){const add=document.createElement("button");add.type="button";add.className="btn";add.textContent="+ Registrar / agendar sesión";add.onclick=()=>abrirEditorSesionFichaAMR(id);box.append(add);}
  const rows=citas.filter(c=>String(c.paciente_id)===String(id)).sort((a,b)=>(b.fecha+b.hora).localeCompare(a.fecha+a.hora));
  const totals=document.createElement("p");const sum=items=>items.reduce((n,c)=>n+Number(c.precio||0),0).toFixed(2);const done=rows.filter(c=>c.estado==="Realizada");totals.textContent="Realizadas: "+done.length+" · Total: "+sum(done)+" € · Pagado: "+sum(done.filter(c=>c.estado_pago==="pagado"))+" € · Pendiente: "+sum(done.filter(c=>c.estado_pago==="pendiente"))+" €";box.append(totals);
  const groups=[["Realizadas y pagadas",c=>c.estado==="Realizada"&&c.estado_pago==="pagado"],["Realizadas pendientes de pago",c=>c.estado==="Realizada"&&c.estado_pago==="pendiente"],["No realizadas",c=>!["Realizada","Cancelada"].includes(c.estado)],["Realizadas · pago sin verificar",c=>c.estado==="Realizada"&&!["pagado","pendiente"].includes(c.estado_pago)],["Canceladas",c=>c.estado==="Cancelada"]];
- for(const [label,filter] of groups){const list=rows.filter(filter);const title=document.createElement("h4");title.textContent=label+" ("+list.length+")";box.append(title);for(const c of list){const row=document.createElement("div");row.className="item";const desc=document.createElement("span");desc.textContent=c.fecha+" · "+c.hora+" · "+Number(c.precio||0).toFixed(2)+" €"+(c.tratamiento_mutua_id?" · Fraternidad":"")+(c.estado_pago==="pagado"?" · Cobrado el "+c.fecha_pago+" ("+c.metodo_pago+")":"");const button=document.createElement("button");button.type="button";button.className="btn light";button.textContent="Abrir en agenda";button.onclick=()=>editCita(c.id);row.append(desc,button);box.append(row);}}
+ for(const [label,filter] of groups){const list=rows.filter(filter);const title=document.createElement("h4");title.textContent=label+" ("+list.length+")";box.append(title);for(const c of list){const row=document.createElement("div");row.className="item";const desc=document.createElement("span");desc.textContent=c.fecha+" · "+c.hora+" · "+Number(c.precio||0).toFixed(2)+" €"+(c.tratamiento_mutua_id?" · Fraternidad":"")+(c.estado_pago==="pagado"?" · Cobrado el "+c.fecha_pago+" ("+c.metodo_pago+")":"");const button=document.createElement("button");button.type="button";button.className="btn light";button.textContent="Editar sesión";button.onclick=()=>abrirEditorSesionFichaAMR(id,c.id);row.append(desc,button);box.append(row);}}
 }
 document.addEventListener("DOMContentLoaded",()=>{const field=document.getElementById("pacienteId");if(!field)return;const parent=field.closest(".card")||field.parentElement;const panel=document.createElement("details");panel.id="amrSesionesPanel";panel.hidden=true;const summary=document.createElement("summary");summary.textContent="Sesiones";const body=document.createElement("div");body.id="amrSesionesPaciente";body.hidden=true;panel.append(summary,body);parent.append(panel);panel.addEventListener("toggle",()=>{if(panel.open)renderSesionesPaciente(field.value);});});
 
@@ -999,34 +1008,44 @@ function actualizarArchivoPacienteAMR(id){
  if(borrar)borrar.disabled=gestionArchivoPacienteAMR;
 }
 function pacienteTieneActividadAMR(id){
- const p=paciente(id);return !!String(p.notas||"").trim()||[citas,consentimientos,firmasSesiones,historias,facturas,tratamientosMutua].some(arr=>Array.isArray(arr)&&arr.some(x=>x.paciente_id==id));
+ const p=paciente(id);return !!String(p.notas||"").trim()||[consentimientos,firmasSesiones,historias,facturas,tratamientosMutua].some(arr=>Array.isArray(arr)&&arr.some(x=>x.paciente_id==id));
 }
+function citasParaBorrarPacienteAMR(id){return citas.filter(c=>c.paciente_id==id).sort((a,b)=>Number(a.id)-Number(b.id))}
+function citaProtegidaBorradoPacienteAMR(c){return !["Confirmada","Pendiente","Cancelada"].includes(c.estado)||c.estado_pago!=null||c.metodo_pago!=null||c.fecha_pago!=null||c.tratamiento_mutua_id!=null||firmasSesiones.some(f=>f.cita_id==c.id)}
 async function gestionarArchivoPacienteAMR(accion,id=document.getElementById("pacienteId")?.value){
  const p=paciente(id);if(gestionArchivoPacienteAMR||guardandoPaciente||!esAdmin()||!p.id||String(p.id)!==String(document.getElementById("pacienteId")?.value))return;
  if(!["archivo","borrar"].includes(accion))return;
  if(!puedeSalirDatosPacienteAMR()||!puedeSalirVolanteMutuaAMR()||!puedeCambiarAnamnesisAMR()||!puedeCambiarWaFichaAMR())return;
  const borrar=accion==="borrar",restaurar=!!p.archivado_at&&!borrar;
- if(borrar&&pacienteTieneActividadAMR(p.id))return alert("La ficha tiene información asociada. Puedes archivarla sin perder los datos.");
- if(!confirm((borrar?"¿Eliminar DEFINITIVAMENTE esta ficha creada por error? Solo será posible si está vacía de actividad y documentación. Esta acción no se puede deshacer.":restaurar?"¿Recuperar esta ficha y devolverla al listado activo?":"¿Archivar esta ficha? Su historia, citas y documentos se conservan. Puedes recuperarla en cualquier momento.")+"\n"+p.nombre))return;
- if(borrar&&prompt("Para confirmar el borrado definitivo, escribe BORRAR.")!=="BORRAR")return;
- const cid=clinicaId(),epoch=accessEpoch,pid=Number(p.id);let confirmado=false;
+ const vinculadas=citasParaBorrarPacienteAMR(p.id),futuras=vinculadas.filter(c=>["Confirmada","Pendiente"].includes(c.estado)&&c.fecha>=hoyCierreAMR());
+ if(borrar&&(pacienteTieneActividadAMR(p.id)||vinculadas.some(citaProtegidaBorradoPacienteAMR)))return alert("Esta ficha tiene información protegida. Pulsa Archivar paciente: se retirará del listado, conservando documentación y cobros.");
+ if(!Number.isSafeInteger(Number(p.id))||vinculadas.some(c=>!Number.isSafeInteger(Number(c.id))||Number(c.id)<1))return alert("No se pudo identificar la ficha o sus citas. Actualiza la lista.");
+ const resumen=vinculadas.slice(0,12).map(c=>fechaFactura(c.fecha)+" · "+c.hora+" · "+c.estado).join("\n");
+ const aviso=borrar&&vinculadas.length?"\nTambién se eliminarán "+vinculadas.length+" citas no realizadas. Confirma solo si TODAS son pruebas o errores.\n"+resumen+(vinculadas.length>12?"\n… y "+(vinculadas.length-12)+" más. Revisa las sesiones antes de confirmar.":""):!borrar&&!restaurar&&futuras.length?"\nSe cancelarán "+futuras.length+" citas de hoy o futuras y se liberarán sus huecos. Las citas canceladas se conservan.":"";
+ if(!confirm((borrar?"¿Eliminar definitivamente esta ficha errónea? No se puede deshacer.":restaurar?"¿Recuperar paciente? Las citas canceladas no se reactivan automáticamente.":"¿Archivar paciente? Se conserva toda su documentación y expediente.")+"\n"+p.nombre+aviso))return;
+ const typed=borrar?prompt(vinculadas.length?"Escribe BORRAR para confirmar que la ficha y todas sus citas son erróneas.":"Escribe BORRAR para confirmar."):null;if(borrar&&typed!=="BORRAR")return;
+ const cid=clinicaId(),epoch=accessEpoch,pid=Number(p.id);let confirmado=false,r;
  gestionArchivoPacienteAMR=true;actualizarArchivoPacienteAMR(pid);
  try{
-  const table=sb.from("pacientes");let q=borrar?table.delete():table.update({archivado_at:restaurar?null:new Date().toISOString()});
-  q=q.eq("id",pid).eq("clinica_id",cid);q=p.archivado_at?q.eq("archivado_at",p.archivado_at):q.is("archivado_at",null);
-  const r=await q.select("id,archivado_at").single();if(r.error)throw r.error;
-  if(r.data?.id!=pid||(!borrar&&Boolean(r.data.archivado_at)===restaurar))throw Error("No se confirmó el cambio de la ficha.");
+  if(borrar){
+   const snapshot=vinculadas.map(c=>({id:String(c.id),fecha:c.fecha,hora:c.hora,estado:c.estado}));
+   r=await sb.rpc("amr_borrar_paciente_error",{p_clinica_id:cid,p_paciente_id:pid,p_nombre:p.nombre,p_archivado_at:p.archivado_at??null,p_citas:snapshot,p_confirmacion:typed});
+   if(r.error)throw r.error;if(r.data?.id!=pid||r.data?.citas_eliminadas!==vinculadas.length)throw Error("No se confirmó el borrado.");
+  }else if(!restaurar){
+   r=await sb.rpc("amr_archivar_paciente_con_citas",{p_clinica_id:cid,p_paciente_id:pid,p_nombre:p.nombre,p_citas:futuras.map(c=>Number(c.id))});
+   if(r.error)throw r.error;if(r.data?.id!=pid||!r.data.archivado_at||r.data.canceladas!==futuras.length)throw Error("No se confirmó el archivo.");
+  }else{
+   r=await sb.from("pacientes").update({archivado_at:null}).eq("id",pid).eq("clinica_id",cid).eq("archivado_at",p.archivado_at).select("id,archivado_at").single();
+   if(r.error)throw r.error;if(r.data?.id!=pid||r.data.archivado_at!==null)throw Error("No se confirmó la recuperación.");
+  }
   confirmado=true;if(epoch!==accessEpoch||clinicaId()!==cid)return;
   pacientes=borrar?pacientes.filter(x=>x.id!=pid):pacientes.map(x=>x.id==pid?{...x,archivado_at:r.data.archivado_at}:x);
+  const ids=new Set((borrar?vinculadas:futuras).map(c=>String(c.id)));
+  if(borrar)citas=citas.filter(c=>!ids.has(String(c.id)));else if(!restaurar)citas=citas.map(c=>ids.has(String(c.id))?{...c,estado:"Cancelada"}:c);
   if(selectedPacienteId==pid)selectedPacienteId=null;
   const vista=document.getElementById("amrVistaPaciente");if(vista&&!borrar)vista.value="activos";
-  // El paciente se retira de la ficha actual; no se ofrecen operaciones sobre un registro borrado.
-  if(document.getElementById("pacienteId")?.value==pid){limpiarAnamnesisAMR();limpiarFichaClinicaAMR();limpiarWaFichaAMR();
-   pacienteId.value="";pacNombre.value="";pacTelefono.value="";pacNif.value="";pacDireccion.value="";pacNotas.value="";mutuaSeleccionada=null;
-   const titulo=document.getElementById("pacienteFormTitulo");if(titulo)titulo.textContent="Nuevo paciente";
-   const tipo=document.getElementById("amrTipoPaciente");if(tipo)tipo.value="privado";
-  }
-  render();await loadCloud();if(epoch===accessEpoch)alert(borrar?"Ficha vacía eliminada.":restaurar?"Paciente recuperado.":"Paciente archivado. Puedes verlo en Archivados.");
+  if(document.getElementById("pacienteId")?.value==pid){limpiarAnamnesisAMR();limpiarFichaClinicaAMR();limpiarWaFichaAMR();pacienteId.value="";pacNombre.value="";pacTelefono.value="";pacNif.value="";pacDireccion.value="";pacNotas.value="";mutuaSeleccionada=null;const titulo=document.getElementById("pacienteFormTitulo");if(titulo)titulo.textContent="Nuevo paciente";const tipo=document.getElementById("amrTipoPaciente");if(tipo)tipo.value="privado";}
+  render();await loadCloud();if(epoch===accessEpoch)alert(borrar?"Ficha eliminada y "+vinculadas.length+" citas erróneas retiradas.":restaurar?"Paciente recuperado.":"Paciente archivado. "+futuras.length+" citas canceladas. Puedes recuperarlo en Archivados.");
  }catch(e){if(epoch===accessEpoch)alert((confirmado?"La operación se ha guardado, pero no se pudo actualizar la vista. Recarga la página. ":"No se pudo completar la operación. ")+(e.message||""))}
  finally{gestionArchivoPacienteAMR=false;if(epoch===accessEpoch)actualizarArchivoPacienteAMR(document.getElementById("pacienteId")?.value)}
 }
@@ -1208,7 +1227,7 @@ async function saveLegal(){
  }finally{guardandoLegal=false}
 }
 
-function renderLegalHistory(){const pid=Number(legalPaciente.value||0); const docs=[...consentimientos.filter(x=>x.paciente_id==pid),...firmasSesiones.filter(x=>x.paciente_id==pid).map(x=>({...x,tipo:"sesion"}))]; legalHistory.innerHTML=docs.map(d=>`<div class="item"><b>${escapeFactura(nombreDocumentoFichaAMR(d.tipo))}</b><p>${new Date(d.created_at||d.fecha).toLocaleString("es-ES")}</p></div>`).join("")||"<p>Sin documentos.</p>"}
+function renderLegalHistory(){const pid=Number(legalPaciente.value||0); const docs=[...consentimientos.filter(x=>x.paciente_id==pid&&!x.anulado_at),...firmasSesiones.filter(x=>x.paciente_id==pid&&!x.anulado_at).map(x=>({...x,tipo:"sesion"}))]; legalHistory.innerHTML=docs.map(d=>`<div class="item"><b>${escapeFactura(nombreDocumentoFichaAMR(d.tipo))}</b><p>${new Date(d.created_at||d.fecha).toLocaleString("es-ES")}</p></div>`).join("")||"<p>Sin documentos.</p>"}
 function printLegal(){const p=paciente(Number(legalPaciente.value)); const d=legalDocs[legalTipo.value]; printArea.innerHTML=`<h1>AMR Clínicas Fisioterapia</h1><h2>${d[0]}</h2><p><b>Paciente:</b> ${p.nombre||""}</p><p>${d[1]}</p><p><b>Observaciones:</b> ${legalNotas.value}</p><img src="${firmaData()}" style="width:360px;border:1px solid #ddd;border-radius:12px">`; window.print();}
 
 
@@ -1910,7 +1929,7 @@ function renderMutuaPaciente(){
  <p>Realizadas: <b>${done.length}</b> · Programadas: <b>${pending.length}</b> · Por agendar: <b>${remaining}</b></p>
  <p>Importe realizado: <b>${dineroFactura(total)} €</b> · Neto previsto: <b>${dineroFactura(net)} €</b></p>
  ${rows.length?`<details><summary>Ver sesiones de este expediente (${rows.length})</summary><div class="list">${rows.slice().sort((a,b)=>a.fecha.localeCompare(b.fecha)||String(a.hora).localeCompare(String(b.hora))).map(c=>`<div class="item"><b>${escapeFactura(fechaFactura(c.fecha))} · ${escapeFactura(c.hora)}</b><p>${estadoSesion(c)}</p><button class="btn light" type="button" onclick="editCita(${Number(c.id)})">Abrir en agenda</button></div>`).join("")}</div></details>`:""}
- ${canEdit&&t.estado==="activo"?`<hr><h4>Programar sesiones</h4>${remaining>0?`<div class="form"><label>Primera fecha<input type="date" id="amrMutuaInicio" min="${localISO(new Date())}" value="${localISO(new Date())}"></label><label>Hora de cada cita<input type="time" id="amrMutuaHora" value="09:00"></label><label>Número de sesiones<input type="number" id="amrMutuaCantidad" min="1" max="${remaining}" value="${remaining}"></label><label>Festivos o cierres que se excluyen<input id="amrMutuaExcluir" placeholder="AAAA-MM-DD, AAAA-MM-DD"></label><p>Se saltan sábados, domingos, festivos oficiales del municipio, cierres en esa hora y fechas que indiques.</p><button type="button" class="btn light" onclick="previsualizarMutua()">Previsualizar fechas</button><div id="amrMutuaPreview" role="status"></div><button type="button" class="btn" id="amrMutuaAgendar" onclick="programarMutua()" disabled>Agendar sesiones</button></div>`:"<p>Todas las sesiones autorizadas están programadas o realizadas.</p>"}<hr><button type="button" class="btn" onclick="altaMutua()">Dar alta al tratamiento</button><p>Puedes dar el alta en cualquier momento. Se conservarán las sesiones realizadas y, tras confirmar, se cancelarán las citas pendientes del expediente.</p>`:""}
+ ${canEdit&&t.estado==="activo"?`<hr><h4>Programar sesiones</h4>${remaining>0?`<div class="form"><label>Primera fecha<input type="date" id="amrMutuaInicio" value="${localISO(new Date())}"></label><label>Hora de cada cita<input type="time" id="amrMutuaHora" value="09:00"></label><label>Número de sesiones<input type="number" id="amrMutuaCantidad" min="1" max="${remaining}" value="${remaining}"></label><label>Festivos o cierres que se excluyen<input id="amrMutuaExcluir" placeholder="AAAA-MM-DD, AAAA-MM-DD"></label><p>Se saltan sábados, domingos, festivos oficiales del municipio, cierres en esa hora y fechas que indiques.</p><button type="button" class="btn light" onclick="previsualizarMutua()">Previsualizar fechas</button><div id="amrMutuaPreview" role="status"></div><button type="button" class="btn" id="amrMutuaAgendar" onclick="programarMutua()" disabled>Agendar sesiones</button></div>`:"<p>Todas las sesiones autorizadas están programadas o realizadas.</p>"}<hr><button type="button" class="btn" onclick="altaMutua()">Dar alta al tratamiento</button><p>Puedes dar el alta en cualquier momento. Se conservarán las sesiones realizadas y, tras confirmar, se cancelarán las citas pendientes del expediente.</p>`:""}
  ${t.estado==="alta"?(done.length===0&&!invoice?`<hr><p>No hay sesiones realizadas en el listado. Si el expediente se cerró sin asistencia, no procede factura ni hoja de firmas.</p><button id="amrMutuaHojaFirmas" class="btn light" type="button" onclick="descargarHojaMutuaAMR()">Comprobar sesiones y hoja de firmas</button><p id="amrMutuaHojaEstado" role="status" aria-live="polite"></p>`:`<hr><h4>Hoja de asistencia y firmas</h4><p>Fechas de las sesiones realizadas, con casillas para firma manuscrita.</p><button id="amrMutuaHojaFirmas" type="button" class="btn light" onclick="descargarHojaMutuaAMR()">Descargar hoja de firmas (PDF)</button><p id="amrMutuaHojaEstado" role="status" aria-live="polite"></p><hr><h4>Factura del tratamiento</h4>${invoice?`<p>Factura ${escapeFactura(invoice.numero)} · ${invoice.estado_cobro==="pagada"?"Pagada":"Pendiente de cobro"} · ${dineroFactura(invoice.total_liquido)} €</p><button class="btn light" type="button" onclick="abrirFacturaMutua(${Number(invoice.id)})">Ver factura</button>`:esAdmin()?`<p>${done.length} × 19,00 € = ${dineroFactura(total)} €<br>Retención 15 %: −${dineroFactura(irpf)} €<br><b>Total a cobrar: ${dineroFactura(net)} €</b></p><label>Número de factura<input id="amrMutuaNumero" maxlength="100" placeholder="Número correlativo"></label><button class="btn" type="button" onclick="crearFacturaMutua()">Emitir factura</button>`:"<p>Administración puede emitir la factura.</p>"}`):""}`:""}
  `;
  if(t)montarVolanteMutuaAMR(panel,t);else limpiarVolanteMutuaAMR();
@@ -1946,7 +1965,7 @@ function leerPlanMutua(){
  const t=mutuaSeleccion();if(!t||t.estado!=="activo")throw Error("Selecciona un expediente activo.");
  const val=id=>document.getElementById(id)?.value||"";
  const inicio=val("amrMutuaInicio"),hora=val("amrMutuaHora"),n=Number(val("amrMutuaCantidad")),excluir=[...new Set(val("amrMutuaExcluir").split(/[\s,;]+/).filter(Boolean))];
- if(inicio<localISO(new Date())||!/^([01]\d|2[0-3]):[0-5]\d$/.test(hora)||excluir.length>400||excluir.some(x=>!/^\d{4}-\d{2}-\d{2}$/.test(x)||Number.isNaN(Date.parse(x+"T12:00:00"))||localISO(new Date(x+"T12:00:00"))!==x))throw Error("Revisa fecha, hora y exclusiones (AAAA-MM-DD).");
+ if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(hora)||excluir.length>400||excluir.some(x=>!/^\d{4}-\d{2}-\d{2}$/.test(x)||Number.isNaN(Date.parse(x+"T12:00:00"))||localISO(new Date(x+"T12:00:00"))!==x))throw Error("Revisa fecha, hora y exclusiones (AAAA-MM-DD).");
  const resto=Number(t.sesiones_autorizadas)-citas.filter(c=>c.tratamiento_mutua_id==t.id&&c.estado!=="Cancelada").length;if(n>resto)throw Error("Superas las sesiones autorizadas restantes.");
  const fechas=fechasMutua(inicio,n,excluir,hora);
  const choque=citas.find(c=>c.estado!=="Cancelada"&&fechas.includes(c.fecha)&&(String(c.hora||"").slice(0,5)===hora||c.tratamiento_mutua_id==t.id));
@@ -2894,13 +2913,13 @@ function prepararDocsAMR(ps,docs,firmas,cs,desde,hasta){
  const porCita=new Map(cs.filter(c=>c.estado==="Realizada"&&c.fecha>=desde&&c.fecha<=hasta).map(c=>[String(c.id),c]));
  const firmadas=new Set();
  for(const d of docs){
-  const p=porPaciente.get(String(d.paciente_id));if(!p||d.aceptado!==true||!["rgpd","fisio"].includes(d.tipo))continue;
+  const p=porPaciente.get(String(d.paciente_id));if(!p||d.anulado_at||d.aceptado!==true||!["rgpd","fisio"].includes(d.tipo))continue;
   const fecha=d.fecha||d.created_at||"";
   if(!p[d.tipo]||Date.parse(fecha)>Date.parse(p[d.tipo].fecha))p[d.tipo]={fecha};
  }
  for(const f of firmas){
   const p=porPaciente.get(String(f.paciente_id));
-  if(!p||f.confirmado!==true||typeof f.fecha!=="string"||f.fecha<desde||f.fecha>hasta)continue;
+  if(!p||f.anulado_at||f.confirmado!==true||typeof f.fecha!=="string"||f.fecha<desde||f.fecha>hasta)continue;
   if(f.cita_id==null){p.sinVinculo++;continue}
   const c=porCita.get(String(f.cita_id));
   if(!c||String(c.paciente_id)!==String(f.paciente_id)||c.fecha!==f.fecha||horaAgenda(c.hora)!==horaAgenda(f.hora)){p.revisar++;continue}
@@ -2980,8 +2999,8 @@ async function cargarDocsAMR(){
   const fechas=[["gte","fecha",desde],["lte","fecha",hasta]],firma=[["not","firma","is",null],["neq","firma",""]];
   const [ps,docs,firmas,cs]=await Promise.all([
    filasDocsAMR("pacientes","id,nombre,tipo_paciente",[],epoch,cid,rev),
-   filasDocsAMR("consentimientos","id,paciente_id,tipo,fecha,created_at,aceptado",[["in","tipo",["rgpd","fisio"]],["eq","aceptado",true],...firma],epoch,cid,rev),
-   filasDocsAMR("firmas_sesiones","id,cita_id,paciente_id,fecha,hora,confirmado",[...fechas,["eq","confirmado",true],...firma],epoch,cid,rev),
+   filasDocsAMR("consentimientos","id,paciente_id,tipo,fecha,created_at,aceptado,anulado_at",[["in","tipo",["rgpd","fisio"]],["eq","aceptado",true],...firma],epoch,cid,rev),
+   filasDocsAMR("firmas_sesiones","id,cita_id,paciente_id,fecha,hora,confirmado,anulado_at",[...fechas,["eq","confirmado",true],...firma],epoch,cid,rev),
    filasDocsAMR("citas","id,paciente_id,fecha,hora,estado",[...fechas,["eq","estado","Realizada"]],epoch,cid,rev)
   ]);
   if(!vigente())return;
@@ -3725,8 +3744,8 @@ async function abrirFichaClinicaAMR(id){
  const cargarLegal=async()=>{
   try{
    const [docs,firmas]=await Promise.all([
-    filasFichaClinicaAMR(s,"consentimientos","id,clinica_id,paciente_id,tipo,fecha,created_at,aceptado"),
-    filasFichaClinicaAMR(s,"firmas_sesiones","id,clinica_id,paciente_id,fecha,created_at,hora,confirmado")
+    filasFichaClinicaAMR(s,"consentimientos","id,clinica_id,paciente_id,tipo,fecha,created_at,aceptado,anulado_at,anulado_motivo"),
+    filasFichaClinicaAMR(s,"firmas_sesiones","id,clinica_id,paciente_id,fecha,created_at,hora,confirmado,anulado_at,anulado_motivo")
    ]);
    if(!vigenteFichaClinicaAMR(s))return;
    s.docs=[...docs.map(d=>({...d,tabla:"consentimientos"})),...firmas.map(d=>({...d,tipo:"sesion",tabla:"firmas_sesiones"}))].sort((a,b)=>String(b.fecha||b.created_at||"").localeCompare(String(a.fecha||a.created_at||""))||Number(b.id)-Number(a.id));
@@ -3765,7 +3784,7 @@ function mostrarLegalFichaAMR(s){
  if(!vigenteFichaClinicaAMR(s)||!s.docs)return;
  const body=elFichaClinicaAMR("LegalContenido");if(!body)return;
  body.replaceChildren();
- elFichaClinicaAMR("LegalTitulo").textContent="Documentos legales · "+s.docs.length+(s.docs.length===1?" registro":" registros");
+ const activos=s.docs.filter(d=>!d.anulado_at);elFichaClinicaAMR("LegalTitulo").textContent="Documentos legales · "+activos.length+(activos.length===1?" vigente":" vigentes");
  const descripcion=nodoFichaClinicaAMR("p","Consentimientos, protección de datos y firmas de sesiones archivadas.","amr-report-note");body.append(descripcion);
  if(puedeEditarAnamnesisAMR()){
   const actions=nodoFichaClinicaAMR("div",null,"row");
@@ -3773,12 +3792,15 @@ function mostrarLegalFichaAMR(s){
   body.append(actions);
  }
  if(!s.docs.length)body.append(nodoFichaClinicaAMR("p","No hay documentos legales registrados para este paciente."));
+ const anulados=nodoFichaClinicaAMR("details");const res=nodoFichaClinicaAMR("summary","Anulados (originales conservados) · "+(s.docs.length-activos.length));anulados.append(res);
  for(const d of s.docs){
   const item=nodoFichaClinicaAMR("div",null,"item");
   const registrado=d.tabla==="firmas_sesiones"?d.confirmado:d.aceptado;
   item.append(nodoFichaClinicaAMR("b",nombreDocumentoFichaAMR(d.tipo)),nodoFichaClinicaAMR("p",fechaFichaClinicaAMR(d.fecha||d.created_at)+(d.hora?" · "+d.hora:"")+" · "+(registrado===true?(d.tabla==="firmas_sesiones"?"Confirmado":"Aceptado"):"Sin confirmación")),botonFichaClinicaAMR("Ver registro y firma",()=>verDocumentoFichaAMR(s,d)));
-  body.append(item);
+  if(d.anulado_at){item.append(nodoFichaClinicaAMR("p","ANULADO · "+(d.anulado_motivo||"")));anulados.append(item)}
+  else{if(esAdmin())item.append(botonFichaClinicaAMR("Anular documento erróneo",()=>anularDocumentoFichaAMR(s,d)));body.append(item)}
  }
+ if(s.docs.length!==activos.length)body.append(anulados);
  const vista=nodoFichaClinicaAMR("div");vista.id="amrFichaDocumentoVista";body.append(vista);
 }
 async function verDocumentoFichaAMR(s,d){
@@ -3792,6 +3814,7 @@ async function verDocumentoFichaAMR(s,d){
   if(r.error||!r.data||String(r.data.clinica_id)!==String(s.cid)||String(r.data.paciente_id)!==String(s.pid)||String(r.data.id)!==String(d.id))throw Error("Documento no disponible.");
   const x=r.data;
   vista.replaceChildren(nodoFichaClinicaAMR("h4",nombreDocumentoFichaAMR(d.tipo)),nodoFichaClinicaAMR("p","Paciente: "+(paciente(s.pid).nombre||"")),nodoFichaClinicaAMR("p","Fecha: "+fechaFichaClinicaAMR(x.fecha||x.created_at)+(x.hora?" · "+x.hora:"")));
+  if(x.anulado_at)vista.append(nodoFichaClinicaAMR("p","ANULADO · "+(x.anulado_motivo||"")));
   if(x.profesional)vista.append(nodoFichaClinicaAMR("p","Profesional: "+x.profesional));
   if(x.centro)vista.append(nodoFichaClinicaAMR("p","Centro: "+x.centro));
   if(x.notas){const notas=nodoFichaClinicaAMR("p","Observaciones: "+x.notas);notas.style.whiteSpace="pre-wrap";vista.append(notas)}
@@ -4128,4 +4151,76 @@ if(typeof window!=="undefined"&&document.readyState){
    recuperacionPendienteAMR=true;usuarioRecuperacionAMR=null;revisionRecuperacionAMR++;borrarCamposRecuperacionAMR();limpiarAcceso();presentarRecuperacionAMR("Hay una recuperación de contraseña en otra pestaña. Vuelve al acceso cuando termine.");
   }
  });
+}
+
+// Correcciones y registro retrospectivo desde la ficha (v27).
+function puedeCorregirCitaPagadaAMR(c){return esAdmin()&&c?.estado==="Realizada"&&c.estado_pago==="pagado"&&c.tratamiento_mutua_id==null}
+function validarSesionFichaAMR(data,prev,mutua,hoy){
+ if(!fechaHojaMutuaValidaAMR(data.fecha)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(data.hora)||!["Confirmada","Pendiente","Realizada","Cancelada"].includes(data.estado)||!Number.isFinite(data.precio)||data.precio<0)throw Error("Revisa fecha, hora, estado e importe.");
+ if(data.estado==="Realizada"&&data.fecha>hoy)throw Error("No se puede registrar como realizada una sesión futura.");
+ if(prev?.estado==="Realizada"&&data.estado!=="Realizada")throw Error("Una sesión realizada no se cancela desde este formulario.");
+ if(prev?.estado_pago==="pagado"&&(data.estado_pago!=="pagado"||data.estado!=="Realizada"||String(data.paciente_id)!==String(prev.paciente_id)))throw Error("El estado del cobro y el paciente se conservan.");
+ if(mutua&&(data.precio!==19||data.estado_pago==="pagado"))throw Error("Las sesiones Fraternidad son de 19 € y se cobran por expediente.");
+ if(data.estado_pago==="pagado"&&(!["efectivo","tarjeta","bizum","transferencia","mutua"].includes(data.metodo_pago)||!fechaHojaMutuaValidaAMR(data.fecha_pago)||data.fecha_pago<data.fecha||data.fecha_pago>hoy))throw Error("Revisa el método y la fecha real del cobro.");
+}
+function abrirEditorSesionFichaAMR(pid,id=null){
+ const p=paciente(pid),c=id?citas.find(x=>x.id==id&&x.paciente_id==pid):null;
+ if(!p.id||id&&!c||!["admin","fisio","supervisor"].includes(rolActual())||guardandoCita)return;
+ if(esSupervisor()||!["admin","fisio"].includes(rolActual())){if(c)editCita(c.id);return}
+ const mutua=c?.tratamiento_mutua_id!=null?tratamientosMutua.find(t=>t.id==c.tratamiento_mutua_id&&t.paciente_id==pid):!c&&p.tipo_paciente==="fraternidad"?tratamientosMutua.find(t=>t.paciente_id==pid&&t.estado==="activo"):null;
+ if(!c&&p.archivado_at)return alert("Recupera primero el paciente archivado.");
+ if((c?.tratamiento_mutua_id!=null||!c&&p.tipo_paciente==="fraternidad")&&(!mutua||mutua.estado!=="activo"))return alert("Selecciona o crea un expediente activo en Fraternidad. Los expedientes cerrados no se modifican.");
+ if(c?.estado_pago==="pagado"&&!puedeCorregirCitaPagadaAMR(c))return alert("Esta sesión cobrada solo se consulta; los expedientes facturados quedan protegidos.");
+ const old=document.getElementById("amrEditorSesionFicha");if(old?.open)return;
+ old?.remove?.();
+ const d=document.createElement("dialog");d.id="amrEditorSesionFicha";d.style.cssText="max-width:min(94vw,560px);width:100%;border:1px solid #9aafa7;border-radius:16px;padding:20px;box-shadow:0 12px 50px #173a4355";
+ d.innerHTML='<form class="form"><h3 id="amrSesionFichaTitulo"></h3><label>Fecha<input id="amrSFfecha" type="date" required></label><label>Hora<input id="amrSFhora" type="time" required></label><label>Motivo<input id="amrSFmotivo"></label><label>Importe (€)<input id="amrSFprecio" type="number" min="0" step="0.01" required></label><label>Asistencia<select id="amrSFestado"><option value="Confirmada">Confirmada</option><option value="Pendiente">Pendiente</option><option value="Realizada">Realizada</option><option value="Cancelada">Cancelada</option></select></label><div id="amrSFcobro"><label>Pago<select id="amrSFpago"><option value="pendiente">Pendiente</option><option value="pagado">Pagado</option><option value="">Sin verificar</option></select></label><label>Método<select id="amrSFmetodo"><option value="">Seleccionar</option><option value="efectivo">Efectivo</option><option value="bizum">Bizum</option><option value="tarjeta">Tarjeta</option><option value="transferencia">Transferencia</option><option value="mutua">Mutua</option></select></label><label>Fecha de cobro<input id="amrSFfechaPago" type="date"></label></div><label id="amrSFcorreccionLabel" hidden>Motivo de corrección<textarea id="amrSFcorreccion" maxlength="500"></textarea></label><p id="amrSFmsg" role="status"></p><div class="row"><button id="amrSFguardar" class="btn" type="submit">Guardar sesión</button><button id="amrSFcerrar" class="btn light" type="button">Cerrar</button></div></form>';
+ document.body.append(d);
+ const el=id=>d.querySelector("#amrSF"+id),paid=c?.estado_pago==="pagado",epoch=accessEpoch,cid=clinicaId();
+ d.querySelector("#amrSesionFichaTitulo").textContent=(c?"Editar sesión · ":"Registrar sesión · ")+p.nombre;
+ el("fecha").value=c?.fecha||hoyCierreAMR();el("hora").value=horaAgenda(c?.hora||"09:00");el("motivo").value=c?.motivo||(mutua?"Sesión Fraternidad-Muprespa":"");el("precio").value=c?.precio??(mutua?19:35);el("precio").disabled=!!mutua;
+ el("estado").value=c?.estado||"Confirmada";el("pago").value=c?.estado_pago??"pendiente";el("metodo").value=c?.metodo_pago||"";el("fechaPago").value=c?.fecha_pago||hoyCierreAMR();
+ el("estado").disabled=paid;el("pago").disabled=paid;el("correccionLabel").hidden=!paid;el("correccion").required=paid;
+ const vis=()=>{el("cobro").hidden=!!mutua||el("estado").value!=="Realizada";el("metodo").disabled=el("fechaPago").disabled=el("pago").value!=="pagado"};
+ el("estado").onchange=el("pago").onchange=vis;vis();el("cerrar").onclick=()=>{if(!guardandoCita)d.close()};d.addEventListener("cancel",e=>{if(guardandoCita)e.preventDefault()});d.addEventListener("close",()=>d.remove());
+ d.querySelector("form").onsubmit=async e=>{
+  e.preventDefault();if(guardandoCita||epoch!==accessEpoch||clinicaId()!==cid||!["admin","fisio"].includes(rolActual()))return;
+  const data={paciente_id:Number(pid),fecha:el("fecha").value,hora:el("hora").value,motivo:el("motivo").value,precio:Number(el("precio").value),estado:el("estado").value};
+  const pago=data.estado==="Realizada"?(mutua?"pendiente":el("pago").value||"pendiente"):null;Object.assign(data,{estado_pago:pago,metodo_pago:pago==="pagado"?el("metodo").value:null,fecha_pago:pago==="pagado"?el("fechaPago").value:null});
+  try{
+   validarSesionFichaAMR(data,c,mutua,hoyCierreAMR());
+   if(paid){if(!puedeCorregirCitaPagadaAMR(c))throw Error("Sin permiso.");const motivo=el("correccion").value.trim();if(motivo.length<3||motivo.length>500)throw Error("Indica el motivo de la corrección.");if(["fecha","hora","motivo","precio","metodo_pago","fecha_pago"].every(k=>String(data[k]??"")===String(c[k]??"")))throw Error("No hay cambios que guardar.");data.correccion_at=new Date().toISOString();data.correccion_motivo=motivo;}
+   if(!c||data.fecha!==c.fecha||horaAgenda(c.hora)!==data.hora){
+    if(citas.some(x=>x.id!=id&&x.paciente_id==pid&&x.estado!=="Cancelada"&&x.fecha===data.fecha&&(mutua?x.tratamiento_mutua_id==mutua.id:horaAgenda(x.hora)===data.hora)))throw Error("Ya hay una sesión de este paciente en esa fecha.");
+    if(!bloqueosCargados||!festivosCargados)throw Error("Actualiza el calendario antes de agendar.");
+    if(bloqueoHora(data.fecha,data.hora))throw Error("La agenda está cerrada en esa hora.");
+    const fs=festivosDia(data.fecha);if(fs.length&&!confirm("Es festivo. ¿Registrar esta sesión excepcionalmente?"))return;
+   }
+   if(c&&(data.estado==="Cancelada"&&c.estado!=="Cancelada")&&(c.estado==="Realizada"||c.estado_pago!=null||firmasSesiones.some(f=>f.cita_id==c.id)))throw Error("La sesión está protegida.");
+   if(pago==="pagado"&&!paid&&!confirm("¿Confirma que este cobro se realizó realmente? No se cargará ninguna tarjeta."))return;
+   if(paid&&!confirm("¿Guardar la corrección de esta sesión cobrada y registrar el antes y después en auditoría?"))return;
+   guardandoCita=true;el("guardar").disabled=true;
+   let q=c?sb.from("citas").update(data).eq("id",c.id).eq("clinica_id",cid).eq("paciente_id",pid):sb.from("citas").insert(withClinica({...data,...(mutua?{tratamiento_mutua_id:mutua.id}:{})}));
+   if(c)for(const k of ["fecha","hora","estado","precio","estado_pago","metodo_pago","fecha_pago","tratamiento_mutua_id","correccion_at"])q=c[k]==null?q.is(k,null):q.eq(k,c[k]);
+   const r=await q.select("id").single();if(r.error||!r.data?.id)throw r.error||Error("No se confirmó la sesión.");
+   if(epoch!==accessEpoch)return;d.close();
+   try{await loadCloud();if(String(document.getElementById("pacienteId")?.value)===String(pid)){renderSesionesPaciente(pid);renderMutuaPaciente()}}catch{alert("Sesión guardada. Recarga para actualizar la ficha.");return}
+   alert("Sesión guardada.");
+  }catch(err){if(epoch===accessEpoch)el("msg").textContent=err.message||"No se pudo guardar la sesión."}
+  finally{guardandoCita=false;el("guardar").disabled=false}
+ };
+ d.showModal();
+}
+let anulandoDocumentoFichaAMR=false;
+async function anularDocumentoFichaAMR(s,d){
+ if(anulandoDocumentoFichaAMR||!esAdmin()||!vigenteFichaClinicaAMR(s)||!s.docs?.includes(d)||d.anulado_at||!["consentimientos","firmas_sesiones"].includes(d.tabla))return;
+ const motivo=prompt("Motivo de anulación (documento duplicado o registrado por error). El original se conserva:");if(!motivo||motivo.trim().length<3||motivo.trim().length>500)return;
+ if(!confirm("¿Anular este documento? Dejará de contar como vigente; su original firmado seguirá disponible en Anulados."))return;
+ anulandoDocumentoFichaAMR=true;
+ try{
+  const r=await sb.from(d.tabla).update({anulado_at:new Date().toISOString(),anulado_motivo:motivo.trim()}).eq("clinica_id",s.cid).eq("paciente_id",s.pid).eq("id",d.id).is("anulado_at",null).select("id,anulado_at,anulado_motivo").single();
+  if(r.error||r.data?.id!=d.id||!r.data?.anulado_at)throw r.error||Error("No se confirmó la anulación.");
+  if(!vigenteFichaClinicaAMR(s))return;limpiarDocsAMR();await loadCloud();renovarFichaClinicaAMR(s.pid);alert("Documento anulado. El original se conserva.");
+ }catch(e){if(vigenteFichaClinicaAMR(s))alert("No se pudo confirmar la anulación: "+e.message)}
+ finally{anulandoDocumentoFichaAMR=false}
 }

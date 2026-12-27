@@ -39,9 +39,9 @@ test("history, evolutions, legal records and session signatures appear in the se
  assert.match(s.text("amrFichaHistoriaContenido"),/Dolor ficticio/);assert.match(s.text("amrFichaHistoriaContenido"),/<img src=x onerror=alert\(1\)>/);
  assert.equal(s.walk(s.find("amrFichaHistoriaContenido")).some(e=>e.tagName==="IMG"),false);
  assert.match(s.text("amrFichaLegalContenido"),/Protección de datos RGPD/);assert.match(s.text("amrFichaLegalContenido"),/Consentimiento informado de fisioterapia/);assert.match(s.text("amrFichaLegalContenido"),/Firma de sesión/);
- assert.match(s.text("amrFichaLegalTitulo"),/3 registros/);assert.equal(s.trace.every(c=>c.filters.some(([k,v])=>k==="clinica_id"&&v===3)&&c.filters.some(([k,v])=>k==="paciente_id"&&v===7)),true);
+ assert.match(s.text("amrFichaLegalTitulo"),/3 vigentes/);assert.equal(s.trace.every(c=>c.filters.some(([k,v])=>k==="clinica_id"&&v===3)&&c.filters.some(([k,v])=>k==="paciente_id"&&v===7)),true);
  assert.equal(s.trace.filter(c=>c.table!=="historias_clinicas").every(c=>!c.cols.split(",").includes("firma")),true);
- await s.open(8);assert.match(s.text("amrFichaHistoriaContenido"),/Segundo paciente/);assert.doesNotMatch(s.text("amrFichaHistoriaContenido"),/Dolor ficticio/);assert.match(s.text("amrFichaLegalTitulo"),/1 registro/);
+ await s.open(8);assert.match(s.text("amrFichaHistoriaContenido"),/Segundo paciente/);assert.doesNotMatch(s.text("amrFichaHistoriaContenido"),/Dolor ficticio/);assert.match(s.text("amrFichaLegalTitulo"),/1 vigente/);
 });
 test("private signature detail is scoped to the exact clinic, patient and document; unsafe image URLs not rendered",async()=>{
  const s=setup();await s.open();const docs=s.run("fichaClinicaAMR.docs");
@@ -69,7 +69,7 @@ test("late reads, late signature preview and logout cannot show another patient'
  s.state.delay=new Promise(r=>release=r);const q=s.open(7);s.run("accessEpoch++;limpiarFichaClinicaAMR(true);clinicaActiva=null;usuarioClinica=null");release();await q;assert.equal(s.find("amrFichaClinica"),null);
 });
 test("paging beyond request limits; failure or wrong patient response is not mistaken for an empty record",async()=>{
- const s=setup();for(let i=100;i<420;i++)s.rows.firmas_sesiones.push(doc(i,7,{confirmado:true}));await s.open();assert.match(s.text("amrFichaLegalTitulo"),/323 registros/);assert.ok(s.trace.filter(c=>c.table==="firmas_sesiones").length>=3);
+ const s=setup();for(let i=100;i<420;i++)s.rows.firmas_sesiones.push(doc(i,7,{confirmado:true}));await s.open();assert.match(s.text("amrFichaLegalTitulo"),/323 vigentes/);assert.ok(s.trace.filter(c=>c.table==="firmas_sesiones").length>=3);
  s.state.error="historias_clinicas";await s.open();assert.match(s.text("amrFichaHistoriaContenido"),/No se pudo consultar/);
  s.state.error=null;s.state.foreign=true;await s.open();assert.match(s.text("amrFichaHistoriaContenido"),/No se pudo consultar/);assert.match(s.text("amrFichaLegalContenido"),/No se pudieron consultar/);
 });
@@ -78,4 +78,11 @@ test("return navigation keeps the same patient and refuses to discard pending wo
  s.state.confirm=false;s.ctx.volverFichaClinicaAMR(7,"Historia");assert.equal(s.state.section,undefined);assert.equal(s.ctx.nuevaEvolucion.value,"Borrador");
  s.state.confirm=true;s.ctx.volverFichaClinicaAMR(7,"Historia");assert.equal(s.state.section,"pacientes");assert.equal(s.ctx.pacienteId.value,"7");assert.equal(s.ctx.nuevaEvolucion.value,"");
  s.ctx.histPaciente.value="8";s.state.section="historia";s.ctx.volverFichaClinicaAMR(7,"Historia");assert.equal(s.state.section,"historia");assert.match(s.alerts.at(-1),/selección ha cambiado/);
+});
+
+test("anulados no cuentan como vigentes; original permanece consultable; solo administrador anula",async()=>{
+ const s=setup();s.rows.consentimientos[0].anulado_at="2026-12-27T09:00:00Z";s.rows.consentimientos[0].anulado_motivo="Duplicado";
+ await s.open();assert.match(s.text("amrFichaLegalTitulo"),/2 vigentes/);assert.match(s.text("amrFichaLegalContenido"),/Anulados/);assert.match(s.text("amrFichaLegalContenido"),/Duplicado/);
+ const f=setup("fisio");await f.open();assert.equal(f.button("amrFichaLegalContenido","Anular documento erróneo"),undefined);
+ assert.ok(s.button("amrFichaLegalContenido","Anular documento erróneo"));
 });
