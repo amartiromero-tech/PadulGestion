@@ -175,10 +175,16 @@
               <button class="btn light" type="button" onclick="newPaciente()">Nuevo paciente</button>
               <button class="btn" onclick="savePaciente()">Guardar paciente</button>
             </div>
+            <div id="amrArchivoPaciente" data-role="admin" hidden style="margin-top:16px;padding:12px;border:1px solid #c8d7d4;border-radius:12px">
+              <p id="amrArchivoEstado"></p><button id="amrArchivarPacienteBtn" class="btn light" type="button" onclick="gestionarArchivoPacienteAMR('archivo')">Archivar paciente</button>
+              <button id="amrEliminarPacienteBtn" class="btn light" type="button" style="color:#a12727;border-color:#bd8585" onclick="gestionarArchivoPacienteAMR('borrar')">Eliminar ficha vacía</button>
+              <small style="display:block;margin-top:8px">El borrado definitivo está reservado a altas por error, sin historia, citas, firmas, facturas ni otros datos asociados.</small>
+            </div>
           </div>
           <div class="card">
             <h2>Pacientes</h2>
             <input id="buscarPaciente" placeholder="Buscar..." oninput="renderPacientes()" class="search">
+            <label for="amrVistaPaciente">Mostrar</label><select id="amrVistaPaciente" onchange="renderPacientes()" style="width:100%;margin:8px 0"><option value="activos">Activos</option><option value="archivados">Archivados</option><option value="todos">Todos</option></select>
             <div id="pacientesList" class="list"></div>
           </div>
         </div>

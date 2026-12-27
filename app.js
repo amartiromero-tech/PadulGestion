@@ -333,7 +333,7 @@ async function loadCloud(){
  usuariosClinica=u.data||[];logsSistema=l.data||[];tratamientosMutua=t.data||[];
  limpiarPanelCobrosAMR();limpiarCentroMutuaAMR();limpiarCierreDiarioAMR();limpiarRevisionAsistenciaAMR();limpiarDocsAMR();limpiarGastosAMR();
  festivosCargados=!fe.error;bloqueosCargados=!bl.error;festivosOficiales=fe.error?[]:(fe.data||[]);bloqueosAgenda=bl.error?[]:(bl.data||[]);
- selectedPacienteId=pacientes.some(p=>p.id==selectedPacienteId)?selectedPacienteId:(pacientes[0]?.id||null);
+ selectedPacienteId=pacientes.some(p=>p.id==selectedPacienteId&&!p.archivado_at)?selectedPacienteId:(pacientes.find(p=>!p.archivado_at)?.id||null);
  render();aplicarPermisosVisuales();renderUsuariosClinica();renderLogsSistema();
  if(!document.querySelector(".section.active"))document.getElementById("dashboard")?.classList.add("active");
 }
@@ -363,15 +363,20 @@ function render(){
  fillSelects(); renderDashboard(); renderCalendar(); renderToday(); renderCitas(); renderPacientes(); renderLegalHistory(); loadHistoriaToForm(); renderFacturas();
 }
 function fillSelects(){
- const opts=pacientes.map(p=>`<option value="${Number(p.id)}">${escapeFactura(p.nombre)}</option>`).join("");
- ["citaPaciente","histPaciente","legalPaciente","facPaciente"].forEach(id=>{const el=document.getElementById(id); if(el){const old=el.value; el.innerHTML='<option value="">Seleccionar paciente</option>'+opts; if(old)el.value=old; else if(selectedPacienteId)el.value=selectedPacienteId;}});
+ ["citaPaciente","histPaciente","legalPaciente","facPaciente"].forEach(id=>{const el=document.getElementById(id);if(!el)return;const old=el.value;
+  const pacienteCita=citaEditId?citas.find(c=>c.id==citaEditId)?.paciente_id:null;
+  const disponibles=pacientes.filter(p=>id!=="citaPaciente"||!p.archivado_at||p.id==pacienteCita);
+  const opts=disponibles.map(p=>`<option value="${Number(p.id)}">${escapeFactura(p.nombre)}${p.archivado_at?" (archivado)":""}</option>`).join("");
+  el.innerHTML='<option value="">Seleccionar paciente</option>'+opts;
+  const elegido=old||selectedPacienteId;el.value=disponibles.some(p=>p.id==elegido)?String(elegido):"";
+ });
  if(!citaFecha.value)citaFecha.value=selectedDate;
 }
 function renderDashboard(){
  const today=localISO(new Date());
  const weekDays=[0,1,2,3,4,5,6].map(i=>localISO(addDays(monday(new Date()),i)));
  kpiHoy.textContent=citas.filter(c=>c.estado!=="Cancelada"&&c.fecha===today).length;
- kpiPacientes.textContent=pacientes.length;
+ kpiPacientes.textContent=pacientes.filter(p=>!p.archivado_at).length;
  kpiIngresos.textContent=eur(citas.filter(c=>c.estado!=="Cancelada"&&weekDays.includes(c.fecha)).reduce((a,c)=>a+Number(c.precio||0),0));
  kpiFirmas.textContent=consentimientos.length+firmasSesiones.length;
 }
@@ -647,6 +652,7 @@ async function saveCita(){
  if(!["admin","fisio","recepcion"].includes(rolActual()))return alert("Tu perfil no permite guardar citas.");
  const id=citaEditId, original=citaOriginal, epoch=accessEpoch;
  const data={paciente_id:Number(citaPaciente.value),fecha:citaFecha.value,hora:citaHora.value,motivo:citaMotivo.value,precio:Number(citaPrecio.value||0),estado:citaEstado.value};
+ if(paciente(data.paciente_id).archivado_at&&(!id||original?.paciente_id!=data.paciente_id||(["Confirmada","Pendiente"].includes(data.estado)&&data.fecha>=localISO(new Date()))))return alert("Recupera primero el paciente archivado desde su ficha.");
  if(!id&&paciente(data.paciente_id).tipo_paciente==="fraternidad")return alert("Programa las sesiones Fraternidad desde la ficha del paciente y su expediente.");
  const episodio=tratamientosMutua.find(x=>x.id==original?.tratamiento_mutua_id);if(episodio?.estado==="alta")return alert("Este expediente está de alta; no se puede modificar la sesión.");
  if(original?.tratamiento_mutua_id)data.precio=19;
@@ -824,6 +830,7 @@ document.addEventListener("DOMContentLoaded",initDistribucionPacientesAMR);
 function marcarPacienteActivoAMR(){
  sincronizarWaFichaAMR();
  const pid=String(document.getElementById("pacienteId")?.value||"");
+ actualizarArchivoPacienteAMR(pid);
  const listado=document.getElementById("pacientesList");
  for(const btn of listado?.querySelectorAll?.("[data-paciente-ficha]")||[])btn.setAttribute("aria-pressed",String(btn.dataset.pacienteFicha===pid));
  const alta=document.getElementById("amrNuevoPacienteLista");if(alta)alta.hidden=![ "admin","fisio","recepcion"].includes(rolActual());
@@ -847,7 +854,7 @@ function irApartadoFichaAMR(id){
  el.scrollIntoView?.({block:"start",behavior:"smooth"});
 }
 function puedeSalirDatosPacienteAMR(){
- if(guardandoPaciente){alert("Espera a que termine el guardado del paciente.");return false}
+ if(guardandoPaciente||gestionArchivoPacienteAMR){alert("Espera a que termine el guardado del paciente.");return false}
  if(!["admin","fisio","recepcion"].includes(rolActual()))return true;
  const pid=document.getElementById("pacienteId")?.value||"",p=paciente(pid);
  const ids=[["pacNombre","nombre"],["pacTelefono","telefono"],["pacNif","nif"],["pacDireccion","direccion"],...(!esRecepcion()?[["pacNotas","notas"]]:[])];
@@ -876,10 +883,11 @@ function renderPacientes(){
  initDistribucionPacientesAMR();
  const normalizar=v=>String(v??"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
  const q=normalizar(buscarPaciente?.value||"").trim(),pid=String(document.getElementById("pacienteId")?.value||"");
- pacientesList.innerHTML=pacientes.filter(p=>[p.nombre,p.telefono,p.nif].some(v=>normalizar(v).includes(q))).map(p=>{
+ const vista=document.getElementById("amrVistaPaciente")?.value||"activos";
+ pacientesList.innerHTML=pacientes.filter(p=>(vista==="archivados"?!!p.archivado_at:vista==="todos"?true:!p.archivado_at)&&[p.nombre,p.telefono,p.nif].some(v=>normalizar(v).includes(q))).map(p=>{
   const id=Number(p.id);if(!Number.isSafeInteger(id)||id<1)return "";
   const tipo=esRecepcion()?"":p.tipo_paciente==="fraternidad"?"Fraternidad-Muprespa":p.tipo_paciente==="privado"?"Privado":"Sin clasificar";
-  const meta=[p.telefono,p.nif,tipo].filter(Boolean).map(escapeFactura).join(" · ");
+  const meta=[p.telefono,p.nif,tipo,p.archivado_at?"Archivado":""].filter(Boolean).map(escapeFactura).join(" · ");
   return `<button type="button" class="item amr-paciente-opcion" data-paciente-ficha="${id}" aria-pressed="${String(id)===pid}" aria-controls="amrPacienteFicha" onclick="abrirPacienteDetalleAMR(${id})"><b>${escapeFactura(p.nombre||"Paciente sin nombre")}</b>${meta?`<span class="amr-paciente-meta">${meta}</span>`:""}</button>`;
  }).join("")||"<p>No hay pacientes que coincidan.</p>";
  marcarPacienteActivoAMR();
@@ -897,7 +905,7 @@ function renderSesionesPaciente(id){
 document.addEventListener("DOMContentLoaded",()=>{const field=document.getElementById("pacienteId");if(!field)return;const parent=field.closest(".card")||field.parentElement;const panel=document.createElement("details");panel.id="amrSesionesPanel";panel.hidden=true;const summary=document.createElement("summary");summary.textContent="Sesiones";const body=document.createElement("div");body.id="amrSesionesPaciente";body.hidden=true;panel.append(summary,body);parent.append(panel);panel.addEventListener("toggle",()=>{if(panel.open)renderSesionesPaciente(field.value);});});
 
 function newPaciente(){
-  if(guardandoPaciente||!puedeSalirVolanteMutuaAMR()||!puedeCambiarAnamnesisAMR()||!puedeCambiarWaFichaAMR())return false;
+  if(guardandoPaciente||gestionArchivoPacienteAMR||!puedeSalirVolanteMutuaAMR()||!puedeCambiarAnamnesisAMR()||!puedeCambiarWaFichaAMR())return false;
   limpiarAnamnesisAMR();limpiarFichaClinicaAMR();
   const titulo=document.getElementById?.("pacienteFormTitulo");
   if(titulo)titulo.textContent="Nuevo paciente";
@@ -910,7 +918,7 @@ function newPaciente(){
   marcarPacienteActivoAMR();return true;
 }
 function editPaciente(id){
-  if(guardandoPaciente||!puedeSalirVolanteMutuaAMR()||!puedeCambiarAnamnesisAMR()||!puedeCambiarWaFichaAMR())return false;
+  if(guardandoPaciente||gestionArchivoPacienteAMR||!puedeSalirVolanteMutuaAMR()||!puedeCambiarAnamnesisAMR()||!puedeCambiarWaFichaAMR())return false;
   const p=paciente(id);
   if(!p.id)return false;
   const titulo=document.getElementById?.("pacienteFormTitulo");
@@ -927,7 +935,7 @@ function editPaciente(id){
 }
 let guardandoPaciente=false;
 async function savePaciente(){
-  if(guardandoPaciente)return;
+  if(guardandoPaciente||gestionArchivoPacienteAMR)return;
   if(guardandoWa)return alert("Espera a que termine el registro de WhatsApp.");
   if(waFichaTieneBorradorAMR()&&telefonoLimpio(pacTelefono.value)!==waFichaAMR?.tel)return alert("Antes de cambiar el teléfono, guarda el permiso o descarta el borrador de WhatsApp.");
   if(volantePendienteMutuaAMR())return alert("Adjunta primero el volante pendiente o quita el archivo seleccionado.");
@@ -981,7 +989,48 @@ async function savePaciente(){
   if(epoch!==accessEpoch)return;
   alert(data.tipo_paciente==="fraternidad"?"Paciente guardado. Ábrelo en el listado para crear o gestionar su expediente.":"Paciente guardado");
 }
-async function deletePaciente(id){alert("El borrado de pacientes está deshabilitado para conservar su historial.");}
+// Solo un administrador activo gestiona el ciclo de vida de una ficha.
+let gestionArchivoPacienteAMR=false;
+function actualizarArchivoPacienteAMR(id){
+ const p=paciente(id),box=document.getElementById("amrArchivoPaciente"),estado=document.getElementById("amrArchivoEstado"),btn=document.getElementById("amrArchivarPacienteBtn"),borrar=document.getElementById("amrEliminarPacienteBtn");
+ if(!box)return;box.hidden=!p.id||!esAdmin();
+ if(estado)estado.textContent=p.archivado_at?"Ficha archivada. Puedes recuperarla para asignar citas.":"Archivar oculta de la lista activa sin perder historia, documentos ni cobros.";
+ if(btn){btn.textContent=p.archivado_at?"Recuperar paciente":"Archivar paciente";btn.disabled=gestionArchivoPacienteAMR;}
+ if(borrar)borrar.disabled=gestionArchivoPacienteAMR;
+}
+function pacienteTieneActividadAMR(id){
+ const p=paciente(id);return !!String(p.notas||"").trim()||[citas,consentimientos,firmasSesiones,historias,facturas,tratamientosMutua].some(arr=>Array.isArray(arr)&&arr.some(x=>x.paciente_id==id));
+}
+async function gestionarArchivoPacienteAMR(accion,id=document.getElementById("pacienteId")?.value){
+ const p=paciente(id);if(gestionArchivoPacienteAMR||guardandoPaciente||!esAdmin()||!p.id||String(p.id)!==String(document.getElementById("pacienteId")?.value))return;
+ if(!["archivo","borrar"].includes(accion))return;
+ if(!puedeSalirDatosPacienteAMR()||!puedeSalirVolanteMutuaAMR()||!puedeCambiarAnamnesisAMR()||!puedeCambiarWaFichaAMR())return;
+ const borrar=accion==="borrar",restaurar=!!p.archivado_at&&!borrar;
+ if(borrar&&pacienteTieneActividadAMR(p.id))return alert("La ficha tiene información asociada. Puedes archivarla sin perder los datos.");
+ if(!confirm((borrar?"¿Eliminar DEFINITIVAMENTE esta ficha creada por error? Solo será posible si está vacía de actividad y documentación. Esta acción no se puede deshacer.":restaurar?"¿Recuperar esta ficha y devolverla al listado activo?":"¿Archivar esta ficha? Su historia, citas y documentos se conservan. Puedes recuperarla en cualquier momento.")+"\n"+p.nombre))return;
+ if(borrar&&prompt("Para confirmar el borrado definitivo, escribe BORRAR.")!=="BORRAR")return;
+ const cid=clinicaId(),epoch=accessEpoch,pid=Number(p.id);let confirmado=false;
+ gestionArchivoPacienteAMR=true;actualizarArchivoPacienteAMR(pid);
+ try{
+  const table=sb.from("pacientes");let q=borrar?table.delete():table.update({archivado_at:restaurar?null:new Date().toISOString()});
+  q=q.eq("id",pid).eq("clinica_id",cid);q=p.archivado_at?q.eq("archivado_at",p.archivado_at):q.is("archivado_at",null);
+  const r=await q.select("id,archivado_at").single();if(r.error)throw r.error;
+  if(r.data?.id!=pid||(!borrar&&Boolean(r.data.archivado_at)===restaurar))throw Error("No se confirmó el cambio de la ficha.");
+  confirmado=true;if(epoch!==accessEpoch||clinicaId()!==cid)return;
+  pacientes=borrar?pacientes.filter(x=>x.id!=pid):pacientes.map(x=>x.id==pid?{...x,archivado_at:r.data.archivado_at}:x);
+  if(selectedPacienteId==pid)selectedPacienteId=null;
+  const vista=document.getElementById("amrVistaPaciente");if(vista&&!borrar)vista.value="activos";
+  // El paciente se retira de la ficha actual; no se ofrecen operaciones sobre un registro borrado.
+  if(document.getElementById("pacienteId")?.value==pid){limpiarAnamnesisAMR();limpiarFichaClinicaAMR();limpiarWaFichaAMR();
+   pacienteId.value="";pacNombre.value="";pacTelefono.value="";pacNif.value="";pacDireccion.value="";pacNotas.value="";mutuaSeleccionada=null;
+   const titulo=document.getElementById("pacienteFormTitulo");if(titulo)titulo.textContent="Nuevo paciente";
+   const tipo=document.getElementById("amrTipoPaciente");if(tipo)tipo.value="privado";
+  }
+  render();await loadCloud();if(epoch===accessEpoch)alert(borrar?"Ficha vacía eliminada.":restaurar?"Paciente recuperado.":"Paciente archivado. Puedes verlo en Archivados.");
+ }catch(e){if(epoch===accessEpoch)alert((confirmado?"La operación se ha guardado, pero no se pudo actualizar la vista. Recarga la página. ":"No se pudo completar la operación. ")+(e.message||""))}
+ finally{gestionArchivoPacienteAMR=false;if(epoch===accessEpoch)actualizarArchivoPacienteAMR(document.getElementById("pacienteId")?.value)}
+}
+async function deletePaciente(id){return gestionarArchivoPacienteAMR("borrar",id)}
 
 function loadHistoriaToForm(){const pid=Number(histPaciente.value||selectedPacienteId||0); const h=historias.find(x=>x.paciente_id==pid)||{}; histMotivo.value=h.motivo||"";histExploracion.value=h.exploracion||"";histDiagnostico.value=h.diagnostico||"";histObjetivos.value=h.objetivos||"";histEjercicios.value=h.ejercicios||"";renderEvoluciones(h.evoluciones||[])}
 function renderEvoluciones(evos){evolucionesList.innerHTML=(evos||[]).map(e=>`<div class="item"><b>${new Date(e.fecha).toLocaleString("es-ES")}</b><p>${escapeFactura(e.texto)}</p></div>`).join("")||"<p>Sin evoluciones.</p>"}
