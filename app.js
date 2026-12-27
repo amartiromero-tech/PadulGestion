@@ -6,7 +6,7 @@ let tratamientosMutua=[],mutuaSeleccionada=null,mutuaPlan=null,guardandoMutua=fa
 const rolesPermitidos=["admin","fisio","recepcion","supervisor"];
 function limpiarAcceso(){
  accessEpoch++;
- limpiarAnamnesisAMR(true);limpiarFichaClinicaAMR(true);limpiarVolanteMutuaAMR();hojaMutuaAMR=null;
+ limpiarAnamnesisAMR(true);limpiarFichaClinicaAMR(true);limpiarVolanteMutuaAMR();hojaMutuaAMR=null;limpiarWaFichaAMR();contabilidadTabAMR="resumen";
  limpiarPanelCobrosAMR(true);limpiarCentroMutuaAMR(true);limpiarCierreDiarioAMR(true);limpiarRevisionAsistenciaAMR(true);limpiarDocsAMR(true);limpiarGastosAMR(true);
  revisionResumenMensual++;resumenMensualEnCurso=false;document.getElementById('amrResumenMensual')?.remove();document.getElementById('amrResumenInicio')?.remove();
  filtrosCalendario={busqueda:'',tipo:'todos',estado:'todos'};document.getElementById('amrFiltrosInicio')?.remove();document.getElementById('amrFiltrosAgenda')?.remove();
@@ -20,8 +20,10 @@ function limpiarAcceso(){
  pacientes=[];citas=[];consentimientos=[];firmasSesiones=[];historias=[];facturas=[];usuariosClinica=[];logsSistema=[];
  usuarioClinica=null;clinicaActiva=null;selectedPacienteId=null;citaEditId=null;citaOriginal=null;
  localStorage.removeItem("amr_bypass");localStorage.removeItem("clinica_id");
+ const usr=document.getElementById("usrNombre");if(usr?.dataset)delete usr.dataset.editId;
  const password=document.getElementById("loginPassword");if(password)password.value="";
  document.querySelectorAll(".section input,.section textarea,.section select").forEach(el=>{el.value=""});
+ guardandoUsuarioAMR=false;nuevoUsuarioClinicaAMR();
  const tituloFicha=document.getElementById("pacienteFormTitulo");if(tituloFicha)tituloFicha.textContent="Nuevo paciente";marcarPacienteActivoAMR();
  document.querySelectorAll(".section .list,#weeklyCalendar,#facturaPreview,#printArea,#iaResultado,#waTexto").forEach(el=>{el.textContent=""});
  document.querySelectorAll(".section").forEach(el=>el.classList.remove("active"));
@@ -31,14 +33,16 @@ function limpiarAcceso(){
  const overlay=document.getElementById("loginOverlay");if(overlay)overlay.style.display="flex";
 }
 async function asegurarClinicaActiva(){
+ if(recuperacionBloqueadaAMR())throw Error("Completa la recuperación de contraseña antes de acceder.");
  const epoch=accessEpoch;
  const {data,error}=await sb.auth.getUser();
  if(error)throw error;
  const user=data?.user;
+ if(recuperacionBloqueadaAMR()||epoch!==accessEpoch)throw Error("La sesión ha cambiado.");
  if(!user || user.is_anonymous)throw new Error("Inicia sesión con tu cuenta de la clínica.");
  const rel=await sb.from("usuarios_clinica").select("*, clinicas(*)").eq("auth_user_id",user.id).eq("activo",true).order("id");
  if(rel.error)throw rel.error;
- if(epoch!==accessEpoch)throw new Error("La sesión ha cambiado.");
+ if(epoch!==accessEpoch||recuperacionBloqueadaAMR())throw new Error("La sesión ha cambiado.");
  const validas=(rel.data||[]).filter(m=>m.activo===true && m.auth_user_id===user.id && m.clinicas?.id===m.clinica_id && rolesPermitidos.includes(m.rol));
  if(!validas.length)throw new Error("Tu cuenta no tiene una clínica activa asignada. Contacta con el administrador.");
  const saved=localStorage.getItem("clinica_id");
@@ -52,6 +56,7 @@ async function asegurarClinicaActiva(){
  aplicarBrandingClinica();return clinicaActiva;
 }
 function clinicaId(){
+ if(recuperacionBloqueadaAMR())throw Error("Completa la recuperación de acceso.");
  if(!clinicaActiva?.id || !usuarioClinica?.activo || !rolesPermitidos.includes(usuarioClinica.rol))throw new Error("No hay acceso autorizado a una clínica.");
  return clinicaActiva.id;
 }
@@ -95,6 +100,157 @@ async function guardarClinicaConfig(){
 // Production configuration. Apply only with the reviewed clinic-access database policies.
 const SUPABASE_URL="https://gjwxsaczasfprwochzyw.supabase.co";
 const SUPABASE_KEY="sb_publishable_zH89akxkPVSGUg6BSjtjjg_vl06k6oB";
+/* ===== Recuperación de acceso por correo (Supabase Auth) =====
+ * El enlace verificado genera PASSWORD_RECOVERY. Un marcador en la URL o
+ * almacenamiento nunca autoriza cambiar una contraseña ni consultar la clínica.
+ */
+const AMR_CLAVE_RECUPERACION="amr_recuperacion_pendiente";
+function detectarEnlaceRecuperacionAMR(){
+ try{
+  const url=new URL(window.location.href),hash=new URLSearchParams(url.hash.slice(1));
+  return ["recovery","invite"].includes(hash.get("type"))||["recovery","invite"].includes(url.searchParams.get("type"))||
+   url.searchParams.get("recuperar")==="1"||hash.has("error_code")||url.searchParams.has("error_code");
+ }catch{return false}
+}
+function marcadorRecuperacionAMR(){try{return localStorage.getItem(AMR_CLAVE_RECUPERACION)==="1"}catch{return false}}
+let recuperacionPendienteAMR=detectarEnlaceRecuperacionAMR()||marcadorRecuperacionAMR();
+let tokenInvitacionAMR=null;
+try{const frag=new URLSearchParams(new URL(window.location.href).hash.slice(1));if(frag.get("type")==="invite")tokenInvitacionAMR=frag.get("access_token")}catch{}
+
+let usuarioRecuperacionAMR=null,revisionRecuperacionAMR=0,accionRecuperacionEnCursoAMR=false,solicitudRecuperacionEnCursoAMR=false,ultimoEnvioRecuperacionAMR=0,observadorAuthAMR=false;
+function recuperacionBloqueadaAMR(){return recuperacionPendienteAMR||marcadorRecuperacionAMR()}
+function bloquearRecuperacionAMR(){
+ recuperacionPendienteAMR=true;
+ try{localStorage.setItem(AMR_CLAVE_RECUPERACION,"1")}catch{}
+}
+function limpiarMarcadorRecuperacionAMR(){
+ recuperacionPendienteAMR=false;usuarioRecuperacionAMR=null;tokenInvitacionAMR=null;revisionRecuperacionAMR++;
+ try{localStorage.removeItem(AMR_CLAVE_RECUPERACION)}catch{}
+ // Supabase suele retirar el fragmento tras consumirlo. Retirar únicamente los
+ // parámetros de autenticación restantes sin alterar la ruta de la aplicación.
+ try{
+  const u=new URL(window.location.href),h=new URLSearchParams(u.hash.slice(1));
+  if(h.has("access_token")||h.has("refresh_token")||h.has("error_code")||["recovery","invite"].includes(h.get("type")))u.hash="";
+  for(const k of ["recuperar","type","code","error","error_code","error_description"])u.searchParams.delete(k);
+  window.history.replaceState(null,"",u.pathname+u.search+u.hash);
+ }catch{}
+}
+function accesoElAMR(id){return document.getElementById(id)}
+function mostrarPanelAccesoAMR(modo,mensaje="",exito=false){
+ for(const [id,view] of [["amrAccesoNormal","login"],["amrSolicitudClave","solicitud"],["amrNuevaClave","recuperacion"]]){
+  const el=accesoElAMR(id);if(el)el.hidden=view!==modo;
+ }
+ const overlay=accesoElAMR("loginOverlay");if(overlay)overlay.style.display="flex";
+ const msg=accesoElAMR(modo==="login"?"loginMsg":modo==="solicitud"?"amrSolicitudMsg":"amrRecuperacionMsg");
+ if(msg){msg.textContent=mensaje;msg.className=exito?"amr-auth-ok":"error"}
+ const form=accesoElAMR("amrFormNuevaClave");if(form)form.hidden=!(modo==="recuperacion"&&usuarioRecuperacionAMR);
+}
+function presentarRecuperacionAMR(mensaje){
+ mostrarPanelAccesoAMR("recuperacion",mensaje??(usuarioRecuperacionAMR?"":"Este enlace ya no está disponible o ha caducado. Vuelve al acceso y solicita uno nuevo."));
+}
+function borrarCamposRecuperacionAMR(){
+ for(const id of ["amrClaveNueva","amrClaveConfirmacion"]){const el=accesoElAMR(id);if(el)el.value=""}
+}
+function observarAuthAMR(){
+ if(observadorAuthAMR||!sb.auth.onAuthStateChange)return;
+ observadorAuthAMR=true;
+ sb.auth.onAuthStateChange((event,session)=>{
+  // No ejecutar llamadas asíncronas de Auth dentro del callback.
+  if(event==="PASSWORD_RECOVERY"||(event==="SIGNED_IN"&&tokenInvitacionAMR&&session?.access_token===tokenInvitacionAMR)){
+   tokenInvitacionAMR=null;
+   bloquearRecuperacionAMR();revisionRecuperacionAMR++;
+   usuarioRecuperacionAMR=session?.user?.id&&!session.user.is_anonymous?String(session.user.id):null;
+   borrarCamposRecuperacionAMR();limpiarAcceso();presentarRecuperacionAMR();return;
+  }
+  if(event==="SIGNED_OUT"||event==="USER_DELETED"||
+    (event==="SIGNED_IN"&&usuarioClinica&&session?.user?.id!==usuarioClinica.auth_user_id)){
+   if(usuarioRecuperacionAMR){usuarioRecuperacionAMR=null;revisionRecuperacionAMR++;borrarCamposRecuperacionAMR()}
+   limpiarAcceso();
+   if(recuperacionBloqueadaAMR())presentarRecuperacionAMR();
+   return;
+  }
+  if(recuperacionBloqueadaAMR()&&event==="SIGNED_IN"&&usuarioRecuperacionAMR&&session?.user?.id!==usuarioRecuperacionAMR){
+   usuarioRecuperacionAMR=null;revisionRecuperacionAMR++;borrarCamposRecuperacionAMR();limpiarAcceso();presentarRecuperacionAMR();
+  }
+ });
+}
+function abrirSolicitudRecuperacionAMR(){
+ if(recuperacionBloqueadaAMR())return presentarRecuperacionAMR();
+ const correo=accesoElAMR("amrEmailRecuperacion");if(correo)correo.value=accesoElAMR("loginEmail")?.value||"";
+ const clave=accesoElAMR("loginPassword");if(clave)clave.value="";
+ mostrarPanelAccesoAMR("solicitud");correo?.focus?.();
+}
+function volverAccesoAMR(){
+ if(solicitudRecuperacionEnCursoAMR||accionRecuperacionEnCursoAMR)return;
+ if(recuperacionBloqueadaAMR())return finalizarRecuperacionAMR();
+ borrarCamposRecuperacionAMR();mostrarPanelAccesoAMR("login");
+}
+async function solicitarRecuperacionAMR(){
+ if(recuperacionBloqueadaAMR()||solicitudRecuperacionEnCursoAMR)return;
+ const input=accesoElAMR("amrEmailRecuperacion"),email=String(input?.value||"").trim(),btn=accesoElAMR("amrEnviarRecuperacion");
+ if(!email||email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){
+  mostrarPanelAccesoAMR("solicitud","Escribe un correo electrónico válido.");return;
+ }
+ if(ultimoEnvioRecuperacionAMR&&Date.now()-ultimoEnvioRecuperacionAMR<60000){
+  mostrarPanelAccesoAMR("solicitud","Espera un minuto antes de solicitar otro enlace.");return;
+ }
+ solicitudRecuperacionEnCursoAMR=true;if(btn)btn.disabled=true;
+ mostrarPanelAccesoAMR("solicitud","Solicitando enlace…");
+ try{
+  // Misma ruta que el acceso, sin aceptar redirecciones externas suministradas por el usuario.
+  const redirect=new URL(window.location.href);redirect.search="";redirect.hash="";
+  if(redirect.protocol!=="https:"&&!(redirect.protocol==="http:"&&["localhost","127.0.0.1"].includes(redirect.hostname)))throw Error("Origen no permitido");
+  ultimoEnvioRecuperacionAMR=Date.now();
+  const {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:redirect.href});
+  if(recuperacionBloqueadaAMR())return;
+  if(error)throw error;
+  mostrarPanelAccesoAMR("solicitud","Si existe una cuenta con ese correo, recibirás un enlace. Revisa también el correo no deseado.",true);
+ }catch{
+  if(!recuperacionBloqueadaAMR())mostrarPanelAccesoAMR("solicitud","Si existe una cuenta con ese correo, revisa tu bandeja de entrada. Si no llega el enlace, espera unos minutos o contacta con administración.");
+ }finally{solicitudRecuperacionEnCursoAMR=false;if(btn)btn.disabled=false}
+}
+function botonesRecuperacionAMR(bloquear){
+ for(const id of ["amrGuardarClave","amrCancelarRecuperacion"]){const b=accesoElAMR(id);if(b)b.disabled=bloquear}
+}
+async function finalizarRecuperacionAMR(cambiada=false){
+ if(accionRecuperacionEnCursoAMR)return;
+ bloquearRecuperacionAMR();accionRecuperacionEnCursoAMR=true;botonesRecuperacionAMR(true);borrarCamposRecuperacionAMR();
+ try{
+  const {error}=await sb.auth.signOut({scope:cambiada?"global":"local"});
+  if(error)throw error;
+  limpiarMarcadorRecuperacionAMR();limpiarAcceso();
+  mostrarPanelAccesoAMR("login",cambiada?"Contraseña cambiada. Ya puedes entrar con la nueva contraseña.":"Puedes iniciar sesión o solicitar otro enlace.",true);
+ }catch{
+  usuarioRecuperacionAMR=null;revisionRecuperacionAMR++;limpiarAcceso();
+  presentarRecuperacionAMR(cambiada?"Contraseña cambiada, pero no se pudo cerrar la sesión. Pulsa Volver al acceso para finalizar.":"No se pudo cerrar la sesión. Pulsa Volver al acceso para intentarlo de nuevo.");
+ }finally{accionRecuperacionEnCursoAMR=false;botonesRecuperacionAMR(false)}
+}
+async function guardarNuevaClaveAMR(){
+ if(!recuperacionBloqueadaAMR()||!usuarioRecuperacionAMR||accionRecuperacionEnCursoAMR)return;
+ const clave=String(accesoElAMR("amrClaveNueva")?.value||""),confirmacion=String(accesoElAMR("amrClaveConfirmacion")?.value||"");
+ if(clave.length<12||clave.length>128)return presentarRecuperacionAMR("Usa una contraseña de entre 12 y 128 caracteres.");
+ if(clave!==confirmacion)return presentarRecuperacionAMR("Las contraseñas no coinciden.");
+ const uid=usuarioRecuperacionAMR,rev=revisionRecuperacionAMR;
+ accionRecuperacionEnCursoAMR=true;botonesRecuperacionAMR(true);
+ let cambiada=false;
+ try{
+  const {data,error}=await sb.auth.getUser();
+  if(rev!==revisionRecuperacionAMR||uid!==usuarioRecuperacionAMR)return;
+  if(error||data?.user?.id!==uid||data.user.is_anonymous){
+   usuarioRecuperacionAMR=null;borrarCamposRecuperacionAMR();presentarRecuperacionAMR("Enlace caducado o sesión no válida. Solicita otro enlace.");return;
+  }
+  const resultado=await sb.auth.updateUser({password:clave});
+  if(rev!==revisionRecuperacionAMR||uid!==usuarioRecuperacionAMR)return;
+  if(resultado.error){presentarRecuperacionAMR("No se pudo cambiar la contraseña. Elige otra contraseña o solicita un nuevo enlace si ha caducado.");return}
+  if(resultado.data?.user?.id!==uid){usuarioRecuperacionAMR=null;borrarCamposRecuperacionAMR();presentarRecuperacionAMR("No se pudo confirmar el cambio. Vuelve al acceso.");return;}
+  cambiada=true;usuarioRecuperacionAMR=null;borrarCamposRecuperacionAMR();
+ }catch{
+  if(rev===revisionRecuperacionAMR)presentarRecuperacionAMR("No se pudo cambiar la contraseña. Comprueba la conexión o solicita un nuevo enlace.");
+ }finally{accionRecuperacionEnCursoAMR=false;botonesRecuperacionAMR(false)}
+ if(cambiada)await finalizarRecuperacionAMR(true);
+}
+
+if(recuperacionPendienteAMR)bloquearRecuperacionAMR();
 const sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
 
 let pacientes=[], citas=[], consentimientos=[], firmasSesiones=[], historias=[], facturas=[];
@@ -119,19 +275,25 @@ function paciente(id){return pacientes.find(p=>p.id==id)||{}}
 function eur(n){return `${Number(n||0).toFixed(2)} €`}
 
 async function init(){
- if(sb.auth.onAuthStateChange)sb.auth.onAuthStateChange((event,session)=>{
-   if(event==="SIGNED_OUT" || event==="USER_DELETED" || (event==="SIGNED_IN" && usuarioClinica && session?.user?.id!==usuarioClinica.auth_user_id))limpiarAcceso();
- });
- await checkLogin();
+ observarAuthAMR();
+ if(recuperacionBloqueadaAMR()){
+  bloquearRecuperacionAMR();limpiarAcceso();presentarRecuperacionAMR(usuarioRecuperacionAMR?"":"Comprobando enlace de recuperación…");
+  // Await initialization without loading any clinic tables. A verified
+  // PASSWORD_RECOVERY event, not an ordinary session, enables the form.
+  try{if(sb.auth.getSession)await sb.auth.getSession()}catch{}
+  if(!usuarioRecuperacionAMR)presentarRecuperacionAMR();
+ }else await checkLogin();
  setTimeout(setupFirma,500);renderLegalDoc();
 }
 document.addEventListener("DOMContentLoaded",init); document.addEventListener("DOMContentLoaded",()=>{ const history=document.getElementById("legalHistory"); if(!history)return; const panel=document.createElement("details"); panel.style.cssText="margin:20px 0;padding:16px;border:1px solid #8da99e;border-radius:12px"; panel.innerHTML='<summary style="cursor:pointer;font-weight:700">Ficha ficticia AMR-DEMO-001 · Consentimientos online</summary><p>Solo simulación. No introducir datos ni firmas de pacientes reales.</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" data-demo="create">Generar enlace (3 documentos)</button><button type="button" data-demo="refresh">Actualizar historial</button></div><label style="display:block;margin-top:12px">Enlace de prueba (24 horas, un uso)<input data-demo="link" readonly style="width:100%;margin:6px 0" placeholder="Genera una invitación"></label><button type="button" data-demo="open">Abrir simulación</button> <button type="button" data-demo="copy">Copiar enlace</button><p class="list" data-demo="status" role="status"></p><div class="list" data-demo="history"></div>'; history.after(panel); {const video=document.createElement("details");video.style.cssText="margin:20px 0;padding:16px;border:1px solid #8da99e;border-radius:12px";video.innerHTML='<summary style="cursor:pointer;font-weight:700">Videoconsulta AMR · Prueba ficticia</summary><p>Paciente AMR-DEMO-001. Sin datos clínicos reales. Crea una reunión individual en Google Meet y copia su enlace aquí.</p><button type="button" data-video="meet">Abrir Google Meet</button><label style="display:block;margin-top:12px">Enlace individual de Meet<input data-video="url" type="url" autocomplete="off" spellcheck="false" maxlength="160" placeholder="https://meet.google.com/abc-defg-hij" style="width:100%;margin:6px 0"></label><div style="display:flex;flex-wrap:wrap;gap:12px"><label>Fecha (opcional)<input data-video="day" type="date"></label><label>Hora (opcional)<input data-video="time" type="time"></label></div><div style="display:flex;flex-wrap:wrap;gap:8px;margin:12px 0"><button data-video="prepare" type="button">Preparar invitación</button><button data-video="join" type="button">Entrar en sala</button><button data-video="copy" type="button">Copiar invitación</button><button data-video="clear" type="button">Limpiar</button></div><label>Invitación para el dispositivo de prueba<textarea data-video="message" readonly rows="6" style="width:100%;margin:6px 0"></textarea></label><p class="list" data-video="status" role="status"></p><p>En Meet: comprueba cámara y micrófono, habilita el control de acceso y admite únicamente a la persona de prueba. No grabes ni compartas información de pacientes. La sala y su acceso los gestiona Google Meet; AMR no envía ni guarda esta invitación.</p>';panel.after(video);const v=k=>video.querySelector('[data-video="'+k+'"]');let preparedEpoch=-1;const permitted=()=>!!clinicaActiva?.id&&["admin","fisio"].includes(rolActual())&&puedeVerSeccion("legal");function clean(raw){try{const u=new URL(raw.trim());if(u.protocol!=="https:"||u.hostname!=="meet.google.com"||u.port||u.username||u.password||!/^\/[a-z]{3}-[a-z]{4}-[a-z]{3}\/?$/i.test(u.pathname))return "";return "https://meet.google.com"+u.pathname.replace(/\/$/,"").toLowerCase();}catch{return "";}}function invalidate(){preparedEpoch=-1;v("message").value="";v("status").textContent="";}for(const k of ["url","day","time"])v(k).addEventListener("input",invalidate);function valid(){return permitted()&&preparedEpoch===accessEpoch&&!!v("message").value&&!!clean(v("url").value);}v("meet").onclick=()=>{if(permitted())window.open("https://meet.google.com/","_blank","noopener,noreferrer");else v("status").textContent="Acceso profesional requerido.";};v("prepare").onclick=()=>{invalidate();if(!permitted()){v("status").textContent="Acceso profesional requerido.";return;}const url=clean(v("url").value),day=v("day").value,time=v("time").value;if(!url){v("status").textContent="Introduce un enlace individual válido de Google Meet.";v("url").focus();return;}const when=[day?day.split("-").reverse().join("/"):"",time?time+" (hora peninsular española)":""] .filter(Boolean).join(" · ");v("url").value=url;v("message").value=["AMR Fisioterapia · Videoconsulta de prueba","Paciente ficticio AMR-DEMO-001. No es una cita clínica real.",when?"Horario: "+when:"","Enlace: "+url,"Comprueba cámara y micrófono. No compartas datos de salud."].filter(Boolean).join("\n");preparedEpoch=accessEpoch;v("status").textContent="Invitación preparada. No se ha enviado.";};v("join").onclick=()=>{if(valid())window.open(clean(v("url").value),"_blank","noopener,noreferrer");else v("status").textContent="Prepara primero una invitación de prueba.";};v("copy").onclick=async()=>{if(!valid()){v("status").textContent="Prepara primero una invitación de prueba.";return;}const epoch=accessEpoch;try{await navigator.clipboard.writeText(v("message").value);if(epoch===accessEpoch)v("status").textContent="Invitación copiada. Compártela solo con la persona de prueba.";}catch{if(epoch===accessEpoch){v("message").focus();v("message").select();v("status").textContent="Selecciona y copia el mensaje manualmente.";}}};v("clear").onclick=()=>{for(const k of ["url","day","time"])v(k).value="";invalidate();v("status").textContent="Datos de prueba limpiados.";};}  const q=k=>panel.querySelector('[data-demo="'+k+'"]'); const base="https://amr-fisioterapia-rehabilitacion.amartiromero.chatgpt.site/invitaciones-piloto.html#token="; let busy=false; const allowed=()=>!!clinicaActiva?.id&&["admin","fisio"].includes(rolActual())&&puedeVerSeccion("legal"); async function call(action,extra={}){ const epoch=accessEpoch,uid=usuarioClinica?.auth_user_id; if(!allowed()||!uid)throw Error("Acceso profesional requerido"); const {data,error}=await sb.auth.getSession(); if(error||data?.session?.user?.id!==uid||epoch!==accessEpoch||!allowed())throw Error("La sesión ha cambiado"); const r=await fetch(SUPABASE_URL+"/functions/v1/amr-consentimientos-piloto",{method:"POST",headers:{apikey:SUPABASE_KEY,Authorization:"Bearer "+data.session.access_token,"Content-Type":"application/json"},body:JSON.stringify({action,...extra}),cache:"no-store"}); const result=await r.json(); if(epoch!==accessEpoch||!allowed()||usuarioClinica?.auth_user_id!==uid)throw Error("La sesión ha cambiado"); if(!r.ok)throw Error(result.error||"No se pudo completar la prueba"); return result; } const fmt=x=>x?new Date(x).toLocaleString("es-ES",{timeZone:"Europe/Madrid"}):"—"; const labels={completo:"Los 3 documentos",privacidad:"Protección de datos",online:"Consulta online",whatsapp:"WhatsApp"}; async function refresh(){ const d=await call("list"); const box=q("history"); box.replaceChildren(); if(!d.items?.length){box.textContent="Sin invitaciones de prueba.";return;} for(const item of d.items){const row=document.createElement("div");row.className="item";const p=document.createElement("p");p.textContent=(labels[item.tipo]||"Documento")+" · "+(item.verificado?"Verificado":item.firmado?"Firmado (simulado)":Date.parse(item.caduca)<=Date.now()?"Caducado":"Pendiente")+" · Creado: "+fmt(item.creado)+" · Firmado: "+fmt(item.firmado);row.append(p);if(item.respuestas){const s=document.createElement("p");s.textContent="Privacidad: "+item.respuestas.privacidad+" · Online: "+item.respuestas.online+" · WhatsApp: "+item.respuestas.whatsapp;row.append(s);}if(item.firmado&&!item.verificado){const b=document.createElement("button");b.type="button";b.textContent="Verificar prueba";b.onclick=()=>{if(confirm("¿Marcar como verificado solo este registro ficticio?"))run(async()=>{await call("verify",{id:item.id,confirmed:true});await refresh();q("status").textContent="Registro ficticio verificado.";});};row.append(b);}if(item.firmado){const pdf=document.createElement("button");pdf.type="button";pdf.textContent="Descargar PDF de prueba";pdf.onclick=()=>run(async()=>{const epoch=accessEpoch;const data=await call("list");const saved=data.items?.find(x=>x.id===item.id&&x.paciente_demo==="AMR-DEMO-001"&&x.firmado&&x.firma_demo==="SIMBOLO-DE-PRUEBA");if(!saved)throw Error("Registro ficticio no disponible");const docs={privacidad:["Información de protección de datos","Modelo ficticio. Se informa sobre la gestión de citas, atención asistencial e historia clínica. No se recogen datos reales en esta prueba."],online:["Consentimiento informado de fisioterapia online","Modelo ficticio. La consulta a distancia tiene limitaciones y el profesional determinará si procede atención presencial. Esta prueba no constituye asistencia."],whatsapp:["Autorización voluntaria de comunicación por WhatsApp","Modelo ficticio. Simulación de autorización de avisos administrativos. No se enviará información clínica ni se registrará ninguna autorización real."]};const keys=saved.tipo==="completo"?["privacidad","online","whatsapp"]:[saved.tipo];if(keys.some(k=>!Object.prototype.hasOwnProperty.call(docs,k)))throw Error("Tipo de documento no disponible");if(saved.tipo==="completo"&&(saved.respuestas?.privacidad!=="firmado"||saved.respuestas?.online!=="firmado"||!["aceptado","rechazado"].includes(saved.respuestas?.whatsapp)))throw Error("Respuestas de prueba no disponibles");let logo=null;const logoSrc=window.AMR_LOGO;if(typeof logoSrc==="string"&&/^data:image\/jpeg;base64,/.test(logoSrc)){try{logo=new Image();logo.src=logoSrc;await logo.decode();}catch{logo=null;}}const pages=[];for(const [n,k] of keys.entries()){const c=document.createElement("canvas");c.width=1240;c.height=1754;const g=c.getContext("2d");if(!g)throw Error("No se pudo generar el PDF");g.fillStyle="#fff";g.fillRect(0,0,c.width,c.height);g.fillStyle="#194d43";g.fillRect(0,0,1240,22);if(logo?.naturalWidth){const f=Math.min(170/logo.naturalWidth,150/logo.naturalHeight);g.drawImage(logo,90,75,logo.naturalWidth*f,logo.naturalHeight*f);}const left=logo?290:90;g.fillStyle="#194d43";g.font="bold 44px Arial";g.fillText("AMR Clínicas de Fisioterapia",left,133);g.font="28px Arial";g.fillStyle="#5c6e69";g.fillText("Consentimientos online · Entorno piloto",left,180);g.fillStyle="#f6e5d4";g.fillRect(90,255,1060,85);g.fillStyle="#8b3c18";g.font="bold 32px Arial";g.fillText("DOCUMENTO FICTICIO — SIN VALIDEZ LEGAL",115,309);let y=410;function line(t,font,color,step=47){g.font=font;g.fillStyle=color;let row="";for(const word of String(t).split(" ")){const test=row?row+" "+word:word;if(row&&g.measureText(test).width>1040){g.fillText(row,90,y);y+=step;row=word;}else row=test;}if(row){g.fillText(row,90,y);y+=step;}}line(docs[k][0],"bold 47px Arial","#194d43",60);y+=35;line("Paciente ficticio: AMR-DEMO-001","bold 33px Arial","#243b35");line("Versión registrada: "+String(saved.version),"30px Arial","#243b35");line("Identificador de invitación: "+saved.id,"27px Arial","#243b35");y+=25;line(docs[k][1],"34px Arial","#263b35",52);y+=45;const result=k==="whatsapp"&&saved.tipo==="completo"?(saved.respuestas.whatsapp==="aceptado"?"Autorización aceptada (simulación)":"Autorización rechazada (simulación)"):"Aceptación firmada (simulación)";line("Resultado: "+result,"bold 34px Arial","#194d43",50);line("Firma: "+fmt(saved.firmado)+" (Europe/Madrid)","30px Arial","#243b35");line("Verificación: "+(saved.verificado?fmt(saved.verificado)+" (Europe/Madrid), simulada":"Pendiente"),"30px Arial","#243b35");y+=35;line("Símbolo registrado: SIMBOLO-DE-PRUEBA","bold 30px Arial","#243b35");y+=25;line("Este justificante no acredita identidad ni consentimiento real. No debe incorporarse a historias clínicas reales.","29px Arial","#8b3c18",44);g.fillStyle="#194d43";g.fillRect(90,1590,1060,3);g.font="27px Arial";g.fillText("AMR · SOLO PRUEBAS",90,1645);g.textAlign="right";g.fillText("Página "+(n+1)+" de "+keys.length,1150,1645);const img=c.toDataURL("image/jpeg",.88).split(",")[1];if(!img)throw Error("No se pudo generar una página");pages.push(Uint8Array.from(atob(img),v=>v.charCodeAt(0)));}const enc=new TextEncoder(),parts=[],offsets=[0];let bytes=0;function add(v){const a=typeof v==="string"?enc.encode(v):v;parts.push(a);bytes+=a.length;}function obj(id,body,stream){offsets[id]=bytes;add(id+" 0 obj\n"+body);if(stream){add("\nstream\n");add(stream);add("\nendstream");}add("\nendobj\n");}add("%PDF-1.4\n");obj(1,"<< /Type /Catalog /Pages 2 0 R >>");obj(2,"<< /Type /Pages /Count "+pages.length+" /Kids ["+pages.map((_,n)=>(3+n*3)+" 0 R").join(" ")+"] >>");for(const [n,jpg] of pages.entries()){const id=3+n*3;obj(id,"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /XObject << /Im0 "+(id+1)+" 0 R >> >> /Contents "+(id+2)+" 0 R >>");obj(id+1,"<< /Type /XObject /Subtype /Image /Width 1240 /Height 1754 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length "+jpg.length+" >>",jpg);const commands=enc.encode("q 595 0 0 842 0 0 cm /Im0 Do Q");obj(id+2,"<< /Length "+commands.length+" >>",commands);}const xref=bytes;add("xref\n0 "+offsets.length+"\n0000000000 65535 f \n"+offsets.slice(1).map(x=>String(x).padStart(10,"0")+" 00000 n \n").join("")+"trailer\n<< /Size "+offsets.length+" /Root 1 0 R >>\nstartxref\n"+xref+"\n%%EOF\n");if(epoch!==accessEpoch||!allowed())throw Error("La sesión ha cambiado");const url=URL.createObjectURL(new Blob(parts,{type:"application/pdf"}));const link=document.createElement("a");link.href=url;link.download="AMR-DEMO-001-"+saved.tipo+"-"+saved.id+".pdf";document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);q("status").textContent="PDF ficticio generado. Comprueba tus descargas.";});row.append(pdf);}box.append(row);} } async function run(fn){if(busy)return;const epoch=accessEpoch;busy=true;panel.querySelectorAll("button").forEach(b=>b.disabled=true);try{if(!allowed())throw Error("Acceso profesional requerido");q("status").textContent="Procesando…";await fn();}catch(e){if(epoch===accessEpoch)q("status").textContent=e.message||"Error en la prueba";}finally{busy=false;panel.querySelectorAll("button").forEach(b=>b.disabled=false);}} q("create").onclick=()=>run(async()=>{q("link").value="";const d=await call("create",{tipo:"completo"});if(!/^[a-f0-9]{64}$/.test(d.token))throw Error("Enlace no válido");q("link").value=base+d.token;q("status").textContent="Invitación ficticia creada. Abre o copia el enlace ahora.";await refresh();});q("refresh").onclick=()=>run(async()=>{await refresh();q("status").textContent="Historial actualizado.";});function currentLink(){const v=q("link").value;return allowed()&&v.startsWith(base)&&/^[a-f0-9]{64}$/.test(v.slice(base.length))?v:"";}q("open").onclick=()=>{const v=currentLink();if(v)window.open(v,"_blank","noopener,noreferrer");else q("status").textContent="Genera primero una invitación ficticia.";};q("copy").onclick=async()=>{const v=currentLink(),epoch=accessEpoch;if(!v){q("status").textContent="Genera primero una invitación ficticia.";return;}try{await navigator.clipboard.writeText(v);if(epoch===accessEpoch)q("status").textContent="Enlace copiado.";}catch{if(epoch===accessEpoch){q("link").select();q("status").textContent="Copia manualmente el enlace seleccionado.";}}}; });
 async function checkLogin(){
- try{await loadCloud();document.getElementById("loginOverlay").style.display="none";return true;}
- catch(e){limpiarAcceso();loginMsg.textContent=e.message;return false;}
+ if(recuperacionBloqueadaAMR()){limpiarAcceso();presentarRecuperacionAMR();return false}
+ try{await loadCloud();if(recuperacionBloqueadaAMR()){limpiarAcceso();presentarRecuperacionAMR();return false}document.getElementById("loginOverlay").style.display="none";return true;}
+ catch(e){limpiarAcceso();if(recuperacionBloqueadaAMR())presentarRecuperacionAMR();else loginMsg.textContent=e.message;return false;}
 }
 async function login(){
- loginMsg.textContent="";
+ if(recuperacionBloqueadaAMR())return presentarRecuperacionAMR();
+ loginMsg.textContent="";loginMsg.className="error";
  try{
    const {error}=await sb.auth.signInWithPassword({email:loginEmail.value.trim(),password:loginPassword.value});
    loginPassword.value="";
@@ -163,7 +325,7 @@ async function loadCloud(){
    sb.from("festivos_oficiales").select("fecha,ambito,nombre").order("fecha"),
    scoped("agenda_bloqueos").eq("activo",true).order("fecha")
  ]);
- if(epoch!==accessEpoch)throw new Error("La sesión ha cambiado.");
+ if(epoch!==accessEpoch||recuperacionBloqueadaAMR())throw new Error("La sesión ha cambiado.");
  for(const [label,result] of [["pacientes",p],["citas",c],["consentimientos",co],["firmas",fs],["historias",h],["facturas",f],["usuarios",u],["actividad",l],["expedientes",t]]){
    if(result.error){limpiarAcceso();throw new Error("Error cargando "+label+": "+result.error.message);}
  }
@@ -175,19 +337,28 @@ async function loadCloud(){
  render();aplicarPermisosVisuales();renderUsuariosClinica();renderLogsSistema();
  if(!document.querySelector(".section.active"))document.getElementById("dashboard")?.classList.add("active");
 }
-function showSection(id, btn){
+function showSection(id, btn, tabContabilidad){
+ if(id==="whatsappPro"){abrirWaFichaDesdeNavegacionAMR();return}
  if(!puedeVerSeccion(id))return;
+ if(id==="contabilidad"||id==="gastosSec"||id==="facturas"){
+  tabContabilidad=id==="gastosSec"?"gastos":id==="contabilidad"?(tabContabilidad||contabilidadTabAMR):(tabContabilidad||"facturas");
+  id="facturas";btn=document.getElementById("amrContabilidadNav")||btn;
+ }else if(id==="historia"||id==="legal"){
+  btn=[...document.querySelectorAll("nav button")].find(b=>(b.getAttribute("onclick")||"").includes("showSection('pacientes'"))||btn;
+ }
  document.querySelectorAll(".section").forEach(s=>s.classList.remove("active"));
  document.getElementById(id)?.classList.add("active");
- if(btn){document.querySelectorAll("nav button").forEach(b=>b.classList.remove("active"));btn.classList.add("active")}
+ document.querySelectorAll("nav button").forEach(b=>b.classList.remove("active"));
+ if(!btn)btn=[...document.querySelectorAll("nav button")].find(b=>(b.getAttribute("onclick")||"").includes("showSection('"+id+"'"));
+ btn?.classList?.add("active");
  render();
+ if(id==="facturas")seleccionarContabilidadAMR(tabContabilidad||"facturas");
  if(id==="pacientes"&&document.getElementById("amrFichaClinica"))abrirFichaClinicaAMR(document.getElementById("pacienteId")?.value);
- if(id==="whatsappPro")cargarWaAutomatico();
  if(id==="legal"){setTimeout(setupFirma,250);setTimeout(setupFirma,700);}
 }
 
 function render(){
- initResumenMensual();initPanelCobrosAMR();initCentroMutuaAMR();initCierreDiarioAMR();initRevisionAsistenciaAMR();initDocsAMR();initGastosAMR();initCobrosAgenda();actualizarCobrosAgenda();initQuitarCita();actualizarQuitarCita();initAgendaBloqueos();renderBloqueosAgenda();initMutuaUI();renderMutuaPaciente();initAnamnesisAMR();initFichaClinicaAMR();
+ initResumenMensual();initPanelCobrosAMR();initCentroMutuaAMR();initCierreDiarioAMR();initRevisionAsistenciaAMR();initDocsAMR();initGastosAMR();initContabilidadAMR();initCobrosAgenda();actualizarCobrosAgenda();initQuitarCita();actualizarQuitarCita();initAgendaBloqueos();renderBloqueosAgenda();initMutuaUI();renderMutuaPaciente();initAnamnesisAMR();initFichaClinicaAMR();
  renderSesionesPaciente(document.getElementById("pacienteId")?.value);
  fillSelects(); renderDashboard(); renderCalendar(); renderToday(); renderCitas(); renderPacientes(); renderLegalHistory(); loadHistoriaToForm(); renderFacturas();
 }
@@ -594,7 +765,7 @@ function initDistribucionPacientesAMR(){
  const alta=ficha.querySelector('button[onclick="newPaciente()"]');
  if(alta&&buscar){alta.id="amrNuevoPacienteLista";alta.type="button";alta.onclick=nuevoPacienteDesdeListaAMR;alta.textContent="+ Nuevo paciente";lateral.insertBefore(alta,buscar)}
  const atajos=document.createElement("div");atajos.id="amrPacienteAtajos";atajos.className="amr-paciente-atajos";atajos.hidden=true;atajos.setAttribute("aria-label","Apartados de la ficha");
- for(const [label,destino,clinico] of [["Datos","amrPacienteFicha",false],["Sesiones","amrSesionesPanel",true],["Anamnesis y pruebas","amrAnamPanel",true],["Historial","amrFichaHistoria",true],["Documentos legales","amrFichaLegal",true],["Fraternidad","amrMutuaPanel",true]]){
+ for(const [label,destino,clinico] of [["Datos","amrPacienteFicha",false],["Sesiones","amrSesionesPanel",true],["Anamnesis y pruebas","amrAnamPanel",true],["Historial","amrFichaHistoria",true],["Documentos legales","amrFichaLegal",true],["WhatsApp PRO","amrWhatsAppFicha",false],["Fraternidad","amrMutuaPanel",true]]){
   const btn=document.createElement("button");btn.type="button";btn.className="btn light";btn.textContent=label;btn.dataset.destino=destino;btn.dataset.clinico=clinico?"1":"0";btn.onclick=()=>irApartadoFichaAMR(destino);atajos.append(btn);
  }
  titulo?.after?.(atajos);
@@ -651,6 +822,7 @@ function initDistribucionPacientesAMR(){
 }
 document.addEventListener("DOMContentLoaded",initDistribucionPacientesAMR);
 function marcarPacienteActivoAMR(){
+ sincronizarWaFichaAMR();
  const pid=String(document.getElementById("pacienteId")?.value||"");
  const listado=document.getElementById("pacientesList");
  for(const btn of listado?.querySelectorAll?.("[data-paciente-ficha]")||[])btn.setAttribute("aria-pressed",String(btn.dataset.pacienteFicha===pid));
@@ -670,7 +842,7 @@ function irApartadoFichaAMR(id){
  const el=document.getElementById(id);
  if(!el||el.hidden||!document.getElementById("pacienteId")?.value)return;
  // Clinical quick links are never usable by reception.
- if(id!=="amrPacienteFicha"&&!puedeAnamnesisAMR())return;
+ if(id==="amrWhatsAppFicha"){if(!puedeWaFichaAMR())return;}else if(id!=="amrPacienteFicha"&&!puedeAnamnesisAMR())return;
  if(el.tagName==="DETAILS")el.open=true;
  el.scrollIntoView?.({block:"start",behavior:"smooth"});
 }
@@ -725,7 +897,7 @@ function renderSesionesPaciente(id){
 document.addEventListener("DOMContentLoaded",()=>{const field=document.getElementById("pacienteId");if(!field)return;const parent=field.closest(".card")||field.parentElement;const panel=document.createElement("details");panel.id="amrSesionesPanel";panel.hidden=true;const summary=document.createElement("summary");summary.textContent="Sesiones";const body=document.createElement("div");body.id="amrSesionesPaciente";body.hidden=true;panel.append(summary,body);parent.append(panel);panel.addEventListener("toggle",()=>{if(panel.open)renderSesionesPaciente(field.value);});});
 
 function newPaciente(){
-  if(guardandoPaciente||!puedeSalirVolanteMutuaAMR()||!puedeCambiarAnamnesisAMR())return false;
+  if(guardandoPaciente||!puedeSalirVolanteMutuaAMR()||!puedeCambiarAnamnesisAMR()||!puedeCambiarWaFichaAMR())return false;
   limpiarAnamnesisAMR();limpiarFichaClinicaAMR();
   const titulo=document.getElementById?.("pacienteFormTitulo");
   if(titulo)titulo.textContent="Nuevo paciente";
@@ -738,7 +910,7 @@ function newPaciente(){
   marcarPacienteActivoAMR();return true;
 }
 function editPaciente(id){
-  if(guardandoPaciente||!puedeSalirVolanteMutuaAMR()||!puedeCambiarAnamnesisAMR())return false;
+  if(guardandoPaciente||!puedeSalirVolanteMutuaAMR()||!puedeCambiarAnamnesisAMR()||!puedeCambiarWaFichaAMR())return false;
   const p=paciente(id);
   if(!p.id)return false;
   const titulo=document.getElementById?.("pacienteFormTitulo");
@@ -756,6 +928,8 @@ function editPaciente(id){
 let guardandoPaciente=false;
 async function savePaciente(){
   if(guardandoPaciente)return;
+  if(guardandoWa)return alert("Espera a que termine el registro de WhatsApp.");
+  if(waFichaTieneBorradorAMR()&&telefonoLimpio(pacTelefono.value)!==waFichaAMR?.tel)return alert("Antes de cambiar el teléfono, guarda el permiso o descarta el borrador de WhatsApp.");
   if(volantePendienteMutuaAMR())return alert("Adjunta primero el volante pendiente o quita el archivo seleccionado.");
   const anam=fichaAnamnesisAMR;if(vigenteAnamnesisAMR(anam)&&(anam.guardando||anam.subiendo||anam.cargada&&!igualesAnamnesisAMR(anam.base,valoresAnamnesisAMR())||anamElAMR("Archivo")?.files?.length))return alert("Guarda primero la anamnesis o el archivo pendiente antes de guardar los datos administrativos.");
   const id=pacienteId.value,epoch=accessEpoch;
@@ -1177,60 +1351,102 @@ function telefonoLimpio(t){
 }
 
 function fillProSelects(){
-  const opts=(pacientes||[]).map(p=>`<option value="${p.id}">${p.nombre}</option>`).join("");
-  ["waPaciente","iaPaciente"].forEach(id=>{
-    const el=document.getElementById(id);
-    if(el){
-      const old=el.value;
-      el.innerHTML='<option value="">Seleccionar paciente</option>'+opts;
-      if(old)el.value=old;
-      else if(selectedPacienteId)el.value=selectedPacienteId;
-    }
-  });
-  renderWaCitas();
+ const el=document.getElementById("iaPaciente");
+ if(el){const old=el.value;el.innerHTML='<option value="">Seleccionar paciente</option>'+pacientes.map(p=>'<option value="'+Number(p.id)+'">'+escapeFactura(p.nombre)+'</option>').join("");el.value=old||selectedPacienteId||""}
+ sincronizarWaFichaAMR();
 }
 
+function puedeWaFichaAMR(){return !!clinicaActiva?.id&&puedeVerSeccion("pacientes")&&puedeVerSeccion("whatsappPro")}
+function idWaFichaAMR(){
+ if(!puedeWaFichaAMR())return 0;
+ const pid=Number(document.getElementById("pacienteId")?.value||0),p=paciente(pid);
+ return Number.isSafeInteger(pid)&&pid>0&&p.id==pid&&(p.clinica_id==null||p.clinica_id==clinicaActiva.id)?pid:0;
+}
+function waPacienteActualAMR(){const pid=idWaFichaAMR();return pid&&Number(document.getElementById("waPaciente")?.value)===pid?pid:0}
+function waElAMR(id){return document.getElementById("wa"+id)}
+function limpiarWaFichaAMR(){
+ revisionWa++;waFichaAMR=null;
+ const panel=document.getElementById("amrWhatsAppFicha");if(panel){panel.hidden=true;panel.open=false}
+ for(const k of ["Paciente","Cita"]){const el=waElAMR(k);if(el){el.innerHTML="";el.value=""}}
+ for(const k of ["Mensaje","Fuente"]){const el=waElAMR(k);if(el)el.value=""}
+ const tipo=waElAMR("Tipo");if(tipo)tipo.value="recordatorio";
+ const permiso=waElAMR("Permiso");if(permiso){permiso.checked=false;permiso.disabled=true}
+ for(const k of ["Fuente","GuardarPermiso","Simular","Enviar"]){const el=waElAMR(k);if(el)el.disabled=true}
+ const registro=waElAMR("Registro");if(registro)registro.innerHTML="";
+ const estado=waElAMR("AutoEstado");if(estado)estado.textContent="Envío automático desactivado. Conexión de Meta pendiente.";
+}
+function waFichaTieneBorradorAMR(){
+ const s=waFichaAMR;if(!s||s.pid!==waPacienteActualAMR())return false;
+ return (!!waElAMR("Mensaje")&&waElAMR("Mensaje").value!==s.mensajeBase)||
+  (s.permisoCargado&&(!!waElAMR("Permiso")?.checked!==s.permisoBase||String(waElAMR("Fuente")?.value||"")!==s.fuenteBase));
+}
+function puedeCambiarWaFichaAMR(){
+ if(guardandoWa){alert("Espera a que termine el registro de WhatsApp.");return false}
+ return !waFichaTieneBorradorAMR()||confirm("Hay cambios de WhatsApp sin guardar. ¿Descartarlos y cambiar de ficha?");
+}
+function sincronizarWaFichaAMR(){
+ const section=document.getElementById("whatsappPro"),card=document.getElementById("amrPacienteFicha");
+ if(!section||!card)return;
+ let panel=document.getElementById("amrWhatsAppFicha");
+ if(!panel){
+  panel=document.createElement("details");panel.id="amrWhatsAppFicha";panel.hidden=true;
+  const summary=document.createElement("summary");summary.textContent="WhatsApp PRO";
+  section.classList.remove("section","active");section.hidden=false;panel.append(summary,section);card.append(panel);
+  panel.addEventListener("toggle",()=>{if(panel.open&&waPacienteActualAMR()&&!waFichaAMR?.permisoCargado&&!guardandoWa)cargarWaAutomatico()});
+ }
+ const pid=idWaFichaAMR();
+ if(!pid){if(waFichaAMR||!panel.hidden)limpiarWaFichaAMR();return}
+ const p=paciente(pid),cid=clinicaActiva.id,tel=telefonoLimpio(p.telefono);
+ if(!waFichaAMR||waFichaAMR.pid!==pid||waFichaAMR.cid!==cid||waFichaAMR.tel!==tel||waFichaAMR.epoch!==accessEpoch){
+  limpiarWaFichaAMR();waFichaAMR={pid,cid,tel,epoch:accessEpoch,mensajeBase:"",permisoBase:false,fuenteBase:"",permisoCargado:false};
+  const sel=waElAMR("Paciente");sel.innerHTML='<option value="'+pid+'">'+escapeFactura(p.nombre)+'</option>';sel.value=String(pid);sel.disabled=true;
+  panel.hidden=false;renderWaCitas();generarWhatsappPro();
+ }else{panel.hidden=false;renderWaCitas()}
+ const enviar=waElAMR("Enviar");if(enviar)enviar.disabled=esSupervisor();
+}
+function citasWaFichaAMR(pid){
+ return pid?citas.filter(c=>c.paciente_id==pid&&c.estado!=="Cancelada"&&(c.clinica_id==null||c.clinica_id==clinicaActiva.id)).sort((a,b)=>(a.fecha+a.hora).localeCompare(b.fecha+b.hora)):[];
+}
 function renderWaCitas(){
-  const sel=document.getElementById("waCita");
-  if(!sel)return;
-  const pid=Number(document.getElementById("waPaciente")?.value||selectedPacienteId||0);
-  const arr=(citas||[])
-    .filter(c=>c.estado!=="Cancelada"&&(!pid||c.paciente_id==pid))
-    .sort((a,b)=>(a.fecha+a.hora).localeCompare(b.fecha+b.hora));
-  sel.innerHTML=arr.map(c=>`<option value="${c.id}">${c.fecha} · ${c.hora} · ${paciente(c.paciente_id).nombre||"Paciente"} · ${c.motivo||""}</option>`).join("") || '<option value="">Sin citas</option>';
+ const sel=waElAMR("Cita");if(!sel)return;
+ const pid=waPacienteActualAMR(),old=sel.value,arr=citasWaFichaAMR(pid);
+ sel.innerHTML=arr.map(c=>'<option value="'+Number(c.id)+'">'+escapeFactura(c.fecha+" · "+c.hora)+'</option>').join("")||'<option value="">Sin citas</option>';
+ sel.value=arr.some(c=>String(c.id)===old)?old:String((arr.find(c=>c.fecha>=localISO(new Date()))||arr.at(-1))?.id||"");
+ const c=arr.find(x=>x.id==sel.value),clave=c?[c.id,c.fecha,c.hora].join("|"):"";
+ if(waFichaAMR){
+  if(waFichaAMR.citaClave!==undefined&&waFichaAMR.citaClave!==clave){
+   const msg=waElAMR("Mensaje"),tipo=waElAMR("Tipo")?.value;
+   if(msg&&["recordatorio","confirmacion"].includes(tipo)){msg.value="";waFichaAMR.mensajeBase=""}
+  }
+  waFichaAMR.citaClave=clave;
+ }
 }
-
 function generarWhatsappPro(){
-  const pid=Number(document.getElementById("waPaciente")?.value||selectedPacienteId||0);
-  const p=paciente(pid);
-  const cid=Number(document.getElementById("waCita")?.value||0);
-  const c=(citas||[]).find(x=>x.id==cid)||{};
-  const tipo=document.getElementById("waTipo")?.value||"recordatorio";
-  const nombre=p.nombre||"";
-  const fecha=c.fecha?new Date(c.fecha+"T12:00:00").toLocaleDateString("es-ES",{weekday:"long",day:"2-digit",month:"long"}):"";
-  const hora=c.hora||"";
-  const motivo=c.motivo||"tratamiento de fisioterapia";
-  const ubicacion="AMR Clínicas de Fisioterapia. Calle Pósito 14, Padul / Calle Ruiseñor 9 Bajo, Granada / Calle Señor de la Expiración 6 Bajo, Lanjarón.";
-
-  const textos={
-    recordatorio:`Hola ${nombre}, te recordamos tu cita en AMR Clínicas de Fisioterapia el ${fecha} a las ${hora}. Motivo: ${motivo}. Si necesitas cambiarla, avísanos con antelación. Gracias.`,
-    confirmacion:`Hola ${nombre}, tu cita queda confirmada para el ${fecha} a las ${hora} en AMR Clínicas de Fisioterapia. Muchas gracias.`,
-    ubicacion:`Hola ${nombre}, te enviamos la ubicación/datos de AMR Clínicas de Fisioterapia: ${ubicacion}. Te esperamos en tu cita a las ${hora}.`,
-    seguimiento:`Hola ${nombre}, ¿cómo te encuentras tras la sesión de fisioterapia? Si has notado algún cambio, molestia o mejora, respóndenos para ajustar el seguimiento.`,
-    ejercicios:`Hola ${nombre}, te enviamos las indicaciones de ejercicios pautados. Realízalos sin dolor intenso, de forma controlada, y suspende si aparece molestia importante. Cualquier duda nos escribes.`,
-    empresa:`Hola ${nombre}, desde AMR Clínicas seguimos trabajando para mejorar tu recuperación funcional y reducir el riesgo de recaídas o baja laboral. Si notas molestias en el puesto de trabajo, avísanos para adaptar el tratamiento.`
-  };
-
-  if(document.getElementById("waMensaje"))waMensaje.value=textos[tipo]||textos.recordatorio;
+ const pid=waPacienteActualAMR();if(!pid)return;
+ const p=paciente(pid),c=citasWaFichaAMR(pid).find(x=>x.id==waElAMR("Cita")?.value),tipo=waElAMR("Tipo")?.value||"recordatorio";
+ const fecha=c?.fecha?new Date(c.fecha+"T12:00:00").toLocaleDateString("es-ES",{weekday:"long",day:"2-digit",month:"long"}):"",hora=c?.hora||"";
+ const ubicacion="AMR Clínicas de Fisioterapia. Calle Pósito 14, Padul / Calle Ruiseñor 9 Bajo, Granada / Calle Señor de la Expiración 6 Bajo, Lanjarón.";
+ const nombre=p.nombre||"",textos={
+  recordatorio:c?`Hola ${nombre}, te recordamos tu cita en AMR Clínicas de Fisioterapia el ${fecha} a las ${hora}. Si necesitas cambiarla, avísanos con antelación. Gracias.`:"",
+  confirmacion:c?`Hola ${nombre}, tu cita queda confirmada para el ${fecha} a las ${hora} en AMR Clínicas de Fisioterapia. Muchas gracias.`:"",
+  ubicacion:`Hola ${nombre}, te enviamos la ubicación de AMR Clínicas de Fisioterapia: ${ubicacion}.`,
+  seguimiento:`Hola ${nombre}, ¿cómo te encuentras tras la sesión? Si necesitas contactar con nosotros, estamos a tu disposición.`,
+  ejercicios:`Hola ${nombre}, te enviamos las indicaciones de ejercicios pautados. Cualquier duda nos escribes.`,
+  empresa:`Hola ${nombre}, desde AMR Clínicas nos ponemos en contacto contigo para el seguimiento acordado.`
+ };
+ const msg=waElAMR("Mensaje");if(msg){msg.value=textos[tipo]||"";if(waFichaAMR){waFichaAMR.mensajeBase=msg.value;waFichaAMR.citaClave=c?[c.id,c.fecha,c.hora].join("|"):""}}
 }
-
 function abrirWhatsappPro(){
-  const pid=Number(document.getElementById("waPaciente")?.value||selectedPacienteId||0);
-  const p=paciente(pid);
-  const tel=telefonoLimpio(p.telefono);
-  if(!tel)return alert("Este paciente no tiene teléfono válido.");
-  const msg=document.getElementById("waMensaje")?.value||"";
-  window.open(`https://wa.me/${tel}?text=${encodeURIComponent(msg)}`,"_blank");
+ const pid=waPacienteActualAMR();if(!pid||!["admin","fisio","recepcion"].includes(rolActual()))return;
+ const tel=telefonoLimpio(paciente(pid).telefono),msg=String(waElAMR("Mensaje")?.value||"").trim(),tipo=waElAMR("Tipo")?.value;
+ if(!/^\d{8,15}$/.test(tel))return alert("Este paciente no tiene teléfono válido.");
+ if(["recordatorio","confirmacion"].includes(tipo)&&!citasWaFichaAMR(pid).some(c=>c.id==waElAMR("Cita")?.value))return alert("Selecciona una cita válida de este paciente.");
+ if(!msg)return alert("Genera o escribe el mensaje primero.");
+ window.open("https://wa.me/"+tel+"?text="+encodeURIComponent(msg),"_blank","noopener,noreferrer");
+}
+function abrirWaFichaDesdeNavegacionAMR(){
+ if(!puedeWaFichaAMR()||!idWaFichaAMR())return;
+ showSection("pacientes");irApartadoFichaAMR("amrWhatsAppFicha");
 }
 
 /* ===== IA Clínica local ===== */
@@ -1290,15 +1506,6 @@ render = function(){
   aplicarPermisosVisuales();
 };
 
-document.addEventListener("change", e=>{
-  if(e.target && e.target.id==="waPaciente"){
-    selectedPacienteId=Number(e.target.value);
-    renderWaCitas();
-    generarWhatsappPro();
-  }
-});
-
-
 /* ===== Usuarios / roles SaaS ===== */
 function rolActual(){return usuarioClinica?.activo===true && rolesPermitidos.includes(usuarioClinica.rol)?usuarioClinica.rol:null;}
 function esAdmin(){return rolActual()==="admin";}
@@ -1307,12 +1514,14 @@ function esRecepcion(){return rolActual()==="recepcion";}
 function esSupervisor(){return rolActual()==="supervisor";}
 
 async function cargarUsuariosClinica(){
-  if(!esAdmin()){usuariosClinica=[];return;}
-  if(!clinicaActiva?.id){usuariosClinica=[];return;}
-  try{
-    const r=await sb.from("usuarios_clinica").select("*").eq("clinica_id",clinicaActiva.id).order("id",{ascending:true});
-    usuariosClinica=r.data||[];
-  }catch(e){usuariosClinica=[];}
+ if(!esAdmin()||!clinicaActiva?.id||recuperacionBloqueadaAMR())return false;
+ const epoch=accessEpoch,cid=clinicaId();
+ try{
+  const r=await sb.from("usuarios_clinica").select("*").eq("clinica_id",cid).order("id",{ascending:true});
+  if(epoch!==accessEpoch||!esAdmin()||clinicaActiva?.id!==cid)return false;
+  if(r.error)throw r.error;
+  usuariosClinica=r.data||[];renderUsuariosClinica();return true;
+ }catch{if(epoch===accessEpoch)mensajeUsuariosAMR("No se pudo actualizar la lista. Puedes volver a intentarlo.");return false}
 }
 
 const seccionesRol={
@@ -1321,7 +1530,7 @@ const seccionesRol={
  recepcion:["dashboard","agenda","pacientes","facturas","whatsappPro"],
  supervisor:["dashboard","agenda","revisionAsistenciaSec","pacientes","fraternidadSec","historia","legal","documentosSec","facturas","gastosSec","whatsappPro","iaClinica","auditoriaSec"]
 };
-function puedeVerSeccion(id){return (seccionesRol[rolActual()]||[]).includes(id)}
+function puedeVerSeccion(id){return (seccionesRol[rolActual()]||[]).includes(id==="contabilidad"?"facturas":id)}
 function aplicarPermisosVisuales(){
  const rol=rolActual();
  document.querySelectorAll("nav button").forEach(btn=>{
@@ -1342,58 +1551,106 @@ function aplicarPermisosVisuales(){
  const readOnly=rol==="supervisor";
  document.querySelectorAll("[onclick='savePaciente()'],[onclick='saveCita()'],[onclick='saveHistoria()'],[onclick='addEvolucion()'],[onclick='saveLegal()'],[onclick='crearFactura()'],[onclick='guardarIAComoEvolucion()']").forEach(el=>el.disabled=readOnly);
 }
+let guardandoUsuarioAMR=false;
+const rolesPersonalAMR=["fisio","recepcion","supervisor"];
+const uuidPersonalAMR=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function mensajeUsuariosAMR(texto,ok=false){
+ const el=document.getElementById("amrUsuariosMsg");if(el){el.textContent=texto;el.className=ok?"amr-auth-ok":"error"}
+}
+function usuarioGestionableAMR(u){
+ return esAdmin()&&!recuperacionBloqueadaAMR()&&!!u&&u.clinica_id==clinicaActiva?.id&&rolesPersonalAMR.includes(u.rol)&&u.auth_user_id!==usuarioClinica?.auth_user_id;
+}
 function renderUsuariosClinica(){
-  const box=document.getElementById("usuariosList");
-  if(!box)return;
-  if(!esAdmin()){box.innerHTML="<p class='muted'>Solo el administrador puede gestionar usuarios.</p>";return;}
-  box.innerHTML=(usuariosClinica||[]).map(u=>`
-    <div class="item">
-      <b>${u.nombre||"Usuario"}</b>
-      <p>Rol: <span class="userBadge">${u.rol||"fisio"}</span> · Estado: <span class="userBadge ${u.activo===false?"off":""}">${u.activo===false?"Inactivo":"Activo"}</span></p>
-      <p>Auth UUID: ${u.auth_user_id||"Pendiente"}</p>
-      <div class="row">
-        <button class="btn light" onclick="editarUsuarioClinica(${u.id})">Editar</button>
-        <button class="btn ghost" onclick="toggleUsuarioClinica(${u.id})">${u.activo===false?"Activar":"Desactivar"}</button>
-      </div>
-    </div>`).join("") || "<p>No hay usuarios creados para esta clínica.</p>";
+ const box=document.getElementById("usuariosList");if(!box)return;
+ if(!esAdmin()){box.textContent="Solo el administrador puede gestionar usuarios.";return}
+ box.innerHTML=usuariosClinica.filter(u=>u.clinica_id==clinicaActiva?.id&&Number.isSafeInteger(Number(u.id))).map(u=>{
+  const id=Number(u.id),protegido=!usuarioGestionableAMR(u),estado=u.activo===true;
+  return '<div class="item"><b>'+escapeFactura(u.nombre||"Usuario")+'</b><p>Rol: '+escapeFactura(({admin:"Administrador",fisio:"Fisioterapeuta",recepcion:"Recepción",supervisor:"Supervisor"})[u.rol]||"Sin rol")+' · <span class="userBadge '+(estado?'':'off')+'">'+(estado?"Activo":"Inactivo")+'</span></p><p>'+escapeFactura(u.auth_user_id?"Cuenta de acceso vinculada":"Sin cuenta de acceso vinculada")+'</p>'+(protegido?'<p>Cuenta protegida</p>':'<div class="row"><button type="button" class="btn light" onclick="editarUsuarioClinica('+id+')" '+(guardandoUsuarioAMR?"disabled":"")+'>Editar</button><button type="button" class="btn ghost" onclick="toggleUsuarioClinica('+id+')" '+(guardandoUsuarioAMR?"disabled":"")+'>'+(estado?"Desactivar":"Activar")+'</button></div>')+'</div>';
+ }).join("")||"<p>No hay usuarios registrados en esta clínica.</p>";
 }
-
+function modoUsuarioAMR(){
+ const modo=document.getElementById("usrModo")?.value||"invitar",edit=!!document.getElementById("usrNombre")?.dataset.editId;
+ const email=document.getElementById("amrUsrEmailBox"),uuid=document.getElementById("amrUsrUuidBox"),modoBox=document.getElementById("amrUsrModoBox");
+ if(email)email.hidden=edit||modo!=="invitar";if(uuid)uuid.hidden=edit||modo!=="vincular";if(modoBox)modoBox.hidden=edit;
+ const titulo=document.getElementById("amrUsrTitulo"),btn=document.getElementById("amrUsrGuardar");
+ if(titulo)titulo.textContent=edit?"Editar trabajador":"Añadir trabajador";
+ if(btn)btn.textContent=edit?"Guardar cambios":modo==="invitar"?"Enviar invitación":"Vincular cuenta";
+}
+function nuevoUsuarioClinicaAMR(){
+ if(guardandoUsuarioAMR)return;
+ for(const id of ["usrNombre","usrAuthId","usrEmail"]){const el=document.getElementById(id);if(el)el.value=""}
+ const n=document.getElementById("usrNombre");if(n?.dataset)delete n.dataset.editId;
+ for(const [id,v] of [["usrModo","invitar"],["usrRol","fisio"],["usrActivo","true"]]){const e=document.getElementById(id);if(e)e.value=v}
+ modoUsuarioAMR();
+}
 function editarUsuarioClinica(id){
-  const u=(usuariosClinica||[]).find(x=>x.id==id);
-  if(!u)return;
-  usrNombre.value=u.nombre||"";
-  usrAuthId.value=u.auth_user_id||"";
-  usrRol.value=u.rol||"fisio";
-  usrActivo.value=String(u.activo!==false);
-  usrNombre.dataset.editId=id;
+ if(guardandoUsuarioAMR)return;
+ const u=usuariosClinica.find(x=>x.id==id);if(!usuarioGestionableAMR(u))return;
+ usrNombre.value=u.nombre||"";usrAuthId.value=u.auth_user_id||"";usrRol.value=u.rol;usrActivo.value=String(u.activo===true);usrNombre.dataset.editId=String(id);modoUsuarioAMR();mensajeUsuariosAMR("");
 }
-
+function bloqueoUsuariosAMR(v){
+ guardandoUsuarioAMR=v;
+ for(const id of ["usrNombre","usrModo","usrEmail","usrAuthId","usrRol","usrActivo","amrUsrGuardar","amrUsrNuevo","amrUsrActualizar"]){const e=document.getElementById(id);if(e)e.disabled=v}
+ renderUsuariosClinica();
+}
 async function guardarUsuarioClinica(){
-  if(!esAdmin())return alert("Solo el administrador puede crear usuarios.");
-  if(!clinicaActiva?.id)return alert("No hay clínica activa.");
-  if(!usrAuthId.value || !["fisio","recepcion","supervisor"].includes(usrRol.value))return alert("Indica una cuenta y un rol de personal. Los administradores se gestionan fuera de esta pantalla.");
-  const data={nombre:usrNombre.value,auth_user_id:usrAuthId.value||null,rol:usrRol.value,activo:usrActivo.value==="true",clinica_id:clinicaActiva.id};
-  let r;
-  const editId=usrNombre.dataset.editId;
-  if(editId) r=await sb.from("usuarios_clinica").update(data).eq("id",Number(editId));
-  else r=await sb.from("usuarios_clinica").insert(data);
-  if(r.error)return alert("Error: "+r.error.message);
-  await registrarLog(editId?"modificar":"crear","usuarios_clinica",editId||"",`Usuario ${data.nombre} con rol ${data.rol}`);
-  usrNombre.value="";usrAuthId.value="";usrRol.value="fisio";usrActivo.value="true";delete usrNombre.dataset.editId;
-  await cargarUsuariosClinica();renderUsuariosClinica();alert("Usuario guardado.");
+ if(guardandoUsuarioAMR||!esAdmin()||recuperacionBloqueadaAMR())return;
+ const cid=clinicaId(),epoch=accessEpoch,editId=usrNombre.dataset.editId,nombre=usrNombre.value.trim(),rol=usrRol.value,activo=usrActivo.value==="true",modo=document.getElementById("usrModo")?.value||"invitar";
+ if(!nombre||nombre.length>120||!rolesPersonalAMR.includes(rol))return mensajeUsuariosAMR("Indica nombre y un rol de personal.");
+ const target=editId?usuariosClinica.find(x=>x.id==editId):null;
+ if(editId&&!usuarioGestionableAMR(target))return mensajeUsuariosAMR("Esta cuenta está protegida.");
+ const email=String(document.getElementById("usrEmail")?.value||"").trim(),uuid=String(usrAuthId.value||"").trim();
+ if(!editId&&modo==="invitar"&&(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254))return mensajeUsuariosAMR("Introduce un correo válido.");
+ if(!editId&&modo==="vincular"&&!uuidPersonalAMR.test(uuid))return mensajeUsuariosAMR("Introduce el UUID de una cuenta existente de Supabase Auth.");
+ if(!editId&&modo==="vincular"&&usuariosClinica.some(u=>u.clinica_id==cid&&u.auth_user_id?.toLowerCase()===uuid.toLowerCase()))return mensajeUsuariosAMR("Esta cuenta ya está vinculada. Edítala o actívala desde la lista.");
+ const vigente=()=>epoch===accessEpoch&&esAdmin()&&!recuperacionBloqueadaAMR()&&clinicaActiva?.id===cid;
+ bloqueoUsuariosAMR(true);mensajeUsuariosAMR("Guardando…");
+ try{
+  let miembro;
+  if(editId){
+   const r=await sb.from("usuarios_clinica").update({nombre,rol,activo}).eq("id",Number(editId)).eq("clinica_id",cid).select("id,clinica_id,auth_user_id,rol,activo").single();
+   if(r.error)throw Error("No se pudo guardar. Comprueba los permisos y vuelve a intentarlo.");
+   miembro=r.data;
+  }else{
+   const body={modo,clinica_id:cid,nombre,rol,activo,...(modo==="invitar"?{email}:{auth_user_id:uuid})};
+   const r=await sb.functions.invoke("amr-usuarios",{body});
+   if(!vigente())return;
+   if(r.error||!r.data?.ok){
+    let detalle=r.data;try{if(r.error?.context?.json)detalle=await r.error.context.json()}catch{}
+    if(!vigente())return;
+    if(detalle?.codigo==="enviado_sin_vinculo"&&uuidPersonalAMR.test(detalle.auth_user_id||"")){
+     document.getElementById("usrModo").value="vincular";usrAuthId.value=detalle.auth_user_id;modoUsuarioAMR();
+     throw Error("Invitación solicitada, pero no se pudo asignar el acceso. Pulsa Vincular cuenta para completar el alta; no reenvíes la invitación.");
+    }
+    const mensajes={correo_existente:"La cuenta ya existe. Usa Vincular cuenta existente.",correo_no_enviado:"No se pudo enviar la invitación. Revisa la configuración del correo de Supabase.",ya_vinculado:"La cuenta ya está vinculada a esta clínica.",cuenta_invalida:"No se encontró una cuenta válida con ese UUID.",no_autorizado:"Tu cuenta no tiene autorización para esta operación."};
+    throw Error(mensajes[detalle?.codigo]||"No se pudo crear el acceso. Comprueba la conexión y la configuración de usuarios.");
+   }
+   miembro=r.data.member;
+  }
+  if(!vigente())return;
+  if(!miembro?.id||miembro.clinica_id!=cid||miembro.rol!==rol||miembro.activo!==activo||(editId&&(miembro.id!=editId||miembro.auth_user_id!==target.auth_user_id)))throw Error("La operación no está confirmada. Actualiza la lista antes de repetirla.");
+  bloqueoUsuariosAMR(false);nuevoUsuarioClinicaAMR();
+  const actualizada=await cargarUsuariosClinica();
+  if(vigente())mensajeUsuariosAMR((editId?"Cambios guardados.":modo==="invitar"?"Invitación solicitada y acceso asignado.":"Cuenta vinculada.")+(actualizada?"":" No se pudo actualizar la lista; pulsa Actualizar."),true);
+ }catch(e){if(vigente())mensajeUsuariosAMR(e.message||"No se pudo guardar el usuario.")}
+ finally{if(vigente())bloqueoUsuariosAMR(false)}
 }
-
 async function toggleUsuarioClinica(id){
-  if(!esAdmin())return alert("Solo admin.");
-  const u=(usuariosClinica||[]).find(x=>x.id==id);
-  if(!u)return;
-  if(u.rol==="admin" || u.auth_user_id===usuarioClinica.auth_user_id)return alert("No puedes desactivar esta cuenta desde la aplicación.");
-  const r=await sb.from("usuarios_clinica").update({activo:!(u.activo!==false)}).eq("id",id);
-  if(r.error)return alert(r.error.message);
-  await registrarLog("modificar","usuarios_clinica",id,`Usuario ${u.nombre||""} ${u.activo===false?"activado":"desactivado"}`);
-  await cargarUsuariosClinica();renderUsuariosClinica();
+ if(guardandoUsuarioAMR||!esAdmin()||recuperacionBloqueadaAMR())return;
+ const u=usuariosClinica.find(x=>x.id==id);if(!usuarioGestionableAMR(u))return mensajeUsuariosAMR("La cuenta de administración está protegida.");
+ const activo=u.activo!==true,epoch=accessEpoch,cid=clinicaId();
+ if(!confirm((activo?"¿Activar":"¿Desactivar")+" el acceso de "+(u.nombre||"este trabajador")+"?"))return;
+ const vigente=()=>epoch===accessEpoch&&esAdmin()&&!recuperacionBloqueadaAMR()&&clinicaActiva?.id===cid;
+ bloqueoUsuariosAMR(true);mensajeUsuariosAMR("Actualizando estado…");
+ try{
+  const r=await sb.from("usuarios_clinica").update({activo}).eq("id",Number(id)).eq("clinica_id",cid).select("id,clinica_id,activo").single();
+  if(!vigente())return;
+  if(r.error||r.data?.id!=id||r.data.clinica_id!=cid||r.data.activo!==activo)throw Error("No se ha confirmado el cambio. Revisa los permisos y actualiza la lista.");
+  u.activo=activo;
+  const actualizada=await cargarUsuariosClinica();if(vigente())mensajeUsuariosAMR((activo?"Usuario activado.":"Usuario desactivado; ya no tendrá acceso a esta clínica.")+(actualizada?"":" Actualiza la lista para comprobar el estado."),true);
+ }catch(e){if(vigente())mensajeUsuariosAMR(e.message||"No se pudo cambiar el estado.")}
+ finally{if(vigente())bloqueoUsuariosAMR(false)}
 }
-
 
 /* ===== Auditoría SaaS ===== */
 async function usuarioActualUUID(){
@@ -1499,34 +1756,39 @@ function exportarLogsSistema(){
 
 
 /* Preparación únicamente: no conecta con Meta ni envía mensajes. */
-let revisionWa=0,guardandoWa=false;
+let revisionWa=0,guardandoWa=false,waFichaAMR=null;
 async function cargarWaAutomatico(conservarBorrador=false){
  const box=document.getElementById("waAutoEstado");if(!box)return;
- const epoch=accessEpoch,revision=++revisionWa,pid=Number(waPaciente.value);
+ const pid=waPacienteActualAMR();if(!pid)return;
+ const epoch=accessEpoch,revision=++revisionWa,clinic=clinicaId();
+ const s=waFichaAMR;
+ const vigenteContexto=()=>epoch===accessEpoch&&revision===revisionWa&&clinic===clinicaActiva?.id&&waPacienteActualAMR()===pid;
+ if(s?.permisoCargado&&!conservarBorrador&&(waPermiso.checked!==s.permisoBase||waFuente.value!==s.fuenteBase)&&!confirm("¿Descartar los cambios de permiso sin guardar?"))return;
  if(!conservarBorrador){waPermiso.checked=false;waFuente.value=""}
  waPermiso.disabled=true;waFuente.disabled=true;waGuardarPermiso.disabled=true;
  waSimular.disabled=!esAdmin();waRegistro.innerHTML="";
  box.textContent="Envío automático desactivado. Conexión de Meta pendiente.";
  try{
-  const clinic=clinicaId();
   const [permiso,registro]=await Promise.all([
    pid?sb.from("whatsapp_permisos").select("*").eq("clinica_id",clinic).eq("paciente_id",pid).maybeSingle():Promise.resolve({data:null}),
-   sb.from("whatsapp_recordatorios").select("*").eq("clinica_id",clinic).order("created_at",{ascending:false}).limit(50)
+   sb.from("whatsapp_recordatorios").select("clinica_id,paciente_id,estado,mensaje,programado_para").eq("clinica_id",clinic).eq("paciente_id",pid).order("created_at",{ascending:false}).limit(50)
   ]);
-  if(epoch!==accessEpoch || revision!==revisionWa || Number(waPaciente.value)!==pid)return;
+  if(!vigenteContexto())return;
   if(permiso.error)throw permiso.error;if(registro.error)throw registro.error;
   const p=paciente(pid),a=permiso.data;
+  if(a&&(a.clinica_id!=null&&a.clinica_id!=clinic||a.paciente_id!=null&&a.paciente_id!=pid))throw Error("El permiso no corresponde a esta ficha.");
   const vigente=a?.permitido===true && a.telefono===telefonoLimpio(p.telefono);
   if(!conservarBorrador){waPermiso.checked=vigente;waFuente.value=a?.fuente||""}
+  if(s){s.permisoBase=vigente;s.fuenteBase=a?.fuente||"";s.permisoCargado=true}
   const editable=!!p.id && ["admin","fisio","recepcion"].includes(rolActual());
   waPermiso.disabled=!editable;waFuente.disabled=!editable;waGuardarPermiso.disabled=!editable;
   if(a?.permitido && !vigente)box.textContent+=" El teléfono ha cambiado: registra de nuevo el permiso.";
-  waRegistro.innerHTML=(registro.data||[]).map(r=>'<div class="item"><b>'+(r.estado==="simulado"?"Simulación · no enviado":"Cancelado · no enviado")+'</b><p>'+escapeFactura(r.mensaje)+'</p><p>Recordatorio previsto: '+escapeFactura(new Date(r.programado_para).toLocaleString("es-ES",{timeZone:"Europe/Madrid"}))+'</p></div>').join("")||"<p>No hay simulaciones ni envíos registrados.</p>";
- }catch(e){if(epoch===accessEpoch && revision===revisionWa)box.textContent="Envío desactivado. No se pudo cargar la preparación: "+(e.message||e)}
+  waRegistro.innerHTML=(registro.data||[]).filter(r=>r.paciente_id==pid&&r.clinica_id==clinic).map(r=>'<div class="item"><b>'+(r.estado==="simulado"?"Simulación · no enviado":"Cancelado · no enviado")+'</b><p>'+escapeFactura(r.mensaje)+'</p><p>Recordatorio previsto: '+escapeFactura(new Date(r.programado_para).toLocaleString("es-ES",{timeZone:"Europe/Madrid"}))+'</p></div>').join("")||"<p>No hay simulaciones ni envíos registrados.</p>";
+ }catch(e){if(vigenteContexto())box.textContent="Envío desactivado. No se pudo cargar la preparación: "+(e.message||e)}
 }
 async function guardarWaPermiso(){
  if(guardandoWa)return;
- const epoch=accessEpoch,pid=Number(waPaciente.value),permitido=waPermiso.checked,fuente=waFuente.value.trim();
+ const epoch=accessEpoch,pid=waPacienteActualAMR(),permitido=waPermiso.checked,fuente=waFuente.value.trim();
  try{
   if(!["admin","fisio","recepcion"].includes(rolActual()))throw new Error("Tu perfil no permite registrar permisos.");
   if(!pid || !paciente(pid).id)throw new Error("Selecciona paciente.");
@@ -1536,8 +1798,10 @@ async function guardarWaPermiso(){
   if(epoch!==accessEpoch)return;
   if(result.error)throw result.error;
   if(!result.data || result.data.paciente_id!==pid || result.data.permitido!==permitido)throw new Error("No se ha confirmado el permiso.");
+  if(waPacienteActualAMR()!==pid)return;
+  if(waFichaAMR){waFichaAMR.permisoBase=permitido;waFichaAMR.fuenteBase=fuente;waFichaAMR.permisoCargado=true;}
   alert("Permiso registrado. El envío automático continúa desactivado.");
-  if(Number(waPaciente.value)===pid && waPermiso.checked===permitido && waFuente.value.trim()===fuente)await cargarWaAutomatico();
+  if(waPermiso.checked===permitido && waFuente.value.trim()===fuente){waFuente.value=fuente;await cargarWaAutomatico(true)}
  }catch(e){if(epoch===accessEpoch)alert("No se pudo registrar el permiso: "+(e.message||e))}
  finally{guardandoWa=false}
 }
@@ -1545,7 +1809,7 @@ async function simularWaRecordatorios(){
  if(guardandoWa)return;
  const epoch=accessEpoch;
  try{
-  if(!esAdmin())throw new Error("Solo administración puede generar la simulación.");
+  if(!esAdmin()||!waPacienteActualAMR())throw new Error("Solo administración puede generar la simulación desde una ficha.");
   guardandoWa=true;
   const result=await sb.rpc("amr_whatsapp_simular",{p_clinica_id:clinicaId()});
   if(epoch!==accessEpoch)return;
@@ -1816,7 +2080,7 @@ function initResumenMensual(){
  }
  if(dash&&!document.getElementById("amrResumenInicio")){
   const top=dash.querySelector(".topbar");
-  if(top){const btn=document.createElement("button");btn.type="button";btn.className="btn light";btn.id="amrResumenInicio";btn.textContent="Resumen mensual";btn.onclick=()=>{showSection("facturas");document.getElementById("amrResumenMensual")?.scrollIntoView?.({behavior:"smooth",block:"start"})};top.appendChild(btn)}
+  if(top){const btn=document.createElement("button");btn.type="button";btn.className="btn light";btn.id="amrResumenInicio";btn.textContent="Resumen mensual";btn.onclick=()=>{abrirContabilidadAMR("resumen")};top.appendChild(btn)}
  }
 }
 function cambiarMesResumenAMR(){
@@ -2033,7 +2297,7 @@ function initPanelCobrosAMR(){
   for(const id of ["amrPendientesBuscar","amrPendientesTipo"]){const el=document.getElementById(id);el.addEventListener(id==="amrPendientesBuscar"?"input":"change",()=>{limitePendientesAMR=30;renderPendientesAMR()})}
  }
  if(dash&&!document.getElementById("amrPendientesInicio")){
-  const top=dash.querySelector(".topbar");if(top){const b=document.createElement("button");b.type="button";b.id="amrPendientesInicio";b.className="btn light";b.textContent="Cobros pendientes";b.onclick=()=>{showSection("facturas");document.getElementById("amrPendientesPanel")?.scrollIntoView?.({behavior:"smooth",block:"start"});cargarPendientesAMR()};top.appendChild(b)}
+  const top=dash.querySelector(".topbar");if(top){const b=document.createElement("button");b.type="button";b.id="amrPendientesInicio";b.className="btn light";b.textContent="Cobros pendientes";b.onclick=()=>{abrirContabilidadAMR("pendientes")};top.appendChild(b)}
  }
 }
 function vigenciaPendientesAMR(epoch,cid,rev){return epoch===accessEpoch&&clinicaActiva?.id===cid&&rev===revisionPendientesAMR&&puedeResumenMensual()}
@@ -2339,7 +2603,7 @@ function initCierreDiarioAMR(){
  }
  if(dash&&!document.getElementById("amrCierreDiarioInicio")){
   const top=dash.querySelector(".topbar");
-  if(top){const b=document.createElement("button");b.type="button";b.id="amrCierreDiarioInicio";b.className="btn light";b.textContent="Cierre diario";b.onclick=()=>{showSection("facturas");document.getElementById("amrCierreDiarioPanel")?.scrollIntoView?.({behavior:"smooth",block:"start"});cargarCierreDiarioAMR()};top.appendChild(b)}
+  if(top){const b=document.createElement("button");b.type="button";b.id="amrCierreDiarioInicio";b.className="btn light";b.textContent="Cierre diario";b.onclick=()=>{abrirContabilidadAMR("cierre")};top.appendChild(b)}
  }
 }
 function tablaCierreAMR(headers,rows){
@@ -2628,7 +2892,7 @@ async function filasDocsAMR(tabla,cols,filtros,epoch,cid,rev){
 }
 function limpiarDocsAMR(eliminar=false){
  revDocsAMR++;datosDocsAMR=null;cargandoDocsAMR=false;abriendoDocsAMR=false;limiteDocsAMR=30;
- if(eliminar){document.getElementById("documentosSec")?.remove();document.getElementById("amrDocsNav")?.remove();return}
+ if(eliminar){document.getElementById("documentosSec")?.remove();document.getElementById("amrDocsNav")?.remove();document.getElementById("amrDocsInicio")?.remove();return}
  document.getElementById("amrDocsVista")?.replaceChildren();
  const estado=document.getElementById("amrDocsEstado"),boton=document.getElementById("amrDocsActualizar");
  if(estado)estado.textContent="Pulsa Actualizar para consultar la documentación.";if(boton)boton.disabled=false;
@@ -2646,14 +2910,13 @@ function initDocsAMR(){
   document.getElementById("amrDocsActualizar").onclick=cargarDocsAMR;
   for(const id of ["amrDocsBuscar","amrDocsTipo","amrDocsFiltro"])document.getElementById(id).addEventListener(id==="amrDocsBuscar"?"input":"change",()=>{limiteDocsAMR=30;renderDocsAMR()});
  }
- const nav=document.querySelector("nav");
- if(nav&&!document.getElementById("amrDocsNav")){
-  const button=document.createElement("button");button.type="button";button.id="amrDocsNav";button.textContent="Documentación";button.onclick=abrirDocsAMR;
-  const anterior=[...nav.querySelectorAll("button")].find(x=>(x.getAttribute("onclick")||"").includes("showSection('legal'"));if(anterior)anterior.after(button);else nav.append(button);
+ const top=dash.querySelector(".topbar");
+ if(top&&!document.getElementById("amrDocsInicio")){
+  const button=document.createElement("button");button.type="button";button.id="amrDocsInicio";button.className="btn light";button.textContent="Control documental";button.onclick=abrirDocsAMR;top.append(button);
  }
 }
 function abrirDocsAMR(){
- if(!puedeDocsAMR())return;showSection("documentosSec",document.getElementById("amrDocsNav"));cargarDocsAMR();
+ if(!puedeDocsAMR())return;showSection("documentosSec",document.querySelector?.("nav button[onclick*='dashboard']"));cargarDocsAMR();
 }
 async function cargarDocsAMR(){
  if(!puedeDocsAMR()||cargandoDocsAMR||abriendoDocsAMR)return;
@@ -2836,13 +3099,9 @@ function initGastosAMR(){
   for(const k of ["Buscar","Filtro","FiltroCategoria"])gastoElAMR(k).addEventListener(k==="Buscar"?"input":"change",()=>{limiteGastosAMR=40;renderGastosAMR()});
  }
  const form=gastoElAMR("Form");if(form){form.hidden=!puedeEscribirGastosAMR();form.style.display=puedeEscribirGastosAMR()?"":"none"}
- const nav=document.querySelector("nav");
- if(nav&&!document.getElementById("amrGastosNav")){
-  const b=document.createElement("button");b.type="button";b.id="amrGastosNav";b.textContent="Gastos";b.onclick=abrirGastosAMR;
-  const anterior=[...nav.querySelectorAll("button")].find(x=>(x.getAttribute("onclick")||"").includes("showSection('facturas'"));if(anterior)anterior.after(b);else nav.append(b);
- }
 }
-function abrirGastosAMR(){if(!puedeGastosAMR())return;showSection("gastosSec",document.getElementById("amrGastosNav"));cargarGastosAMR()}
+function abrirGastosAMR(){if(puedeGastosAMR())abrirContabilidadAMR("gastos")}
+
 async function cargarGastosAMR(){
  if(!puedeGastosAMR()||cargandoGastosAMR||escribiendoGastoAMR)return;
  const epoch=accessEpoch,cid=clinicaId(),rev=++revGastosAMR,vigente=()=>vigenteGastosAMR(epoch,cid,rev);
@@ -3761,4 +4020,63 @@ async function descargarHojaMutuaAMR(){
   estado("Hoja de "+hoja.sesiones.length+" sesiones generada. Revisa las descargas."+ (hoja.sesiones.length>48?" Se ha repartido en varios folios para poder firmar cómodamente.":" Un folio A4."));
  }catch(e){estado("No se pudo generar la hoja: "+(e.message||"error de conexión"))}
  finally{if(vigente()){bloquear(false);hojaMutuaAMR=null}}
+}
+
+/* ===== Contabilidad: un único acceso, cinco pestañas ===== */
+let contabilidadTabAMR="resumen";
+const pestanasContabilidadAMR=[
+ ["resumen","Resumen mensual","amrResumenMensual",puedeResumenMensual],
+ ["gastos","Gastos","gastosSec",puedeGastosAMR],
+ ["pendientes","Cobros pendientes","amrPendientesPanel",puedeResumenMensual],
+ ["cierre","Cierre diario","amrCierreDiarioPanel",puedeResumenMensual],
+ ["facturas","Facturas","amrContabilidadFacturas",()=>puedeVerSeccion("facturas")]
+];
+function initContabilidadAMR(){
+ const sec=document.getElementById("facturas"),factura=document.getElementById("amrContabilidadFacturas");
+ if(!sec||!factura)return;
+ let header=document.getElementById("amrContabilidadHeader"),tabs=document.getElementById("amrContabilidadTabs"),panes=document.getElementById("amrContabilidadPanes");
+ if(!header){
+  header=document.createElement("header");header.id="amrContabilidadHeader";header.className="amr-contabilidad-header";
+  const h=document.createElement("h1");h.textContent="Contabilidad";
+  tabs=document.createElement("div");tabs.id="amrContabilidadTabs";tabs.setAttribute("role","group");tabs.setAttribute("aria-label","Apartados de contabilidad");
+  panes=document.createElement("div");panes.id="amrContabilidadPanes";
+  for(const [key,label,id] of pestanasContabilidadAMR){
+   const b=document.createElement("button");b.type="button";b.className="btn light";b.id="amrContaTab_"+key;b.textContent=label;b.setAttribute("aria-controls",id);
+   b.onclick=()=>seleccionarContabilidadAMR(key);tabs.append(b);
+  }
+  header.append(h,tabs);sec.prepend(header);sec.append(panes);
+ }
+ for(const [key,,id,permiso] of pestanasContabilidadAMR){
+  const node=document.getElementById(id),btn=document.getElementById("amrContaTab_"+key);
+  if(node&&node.parentElement!==panes){node.classList.remove("section","active");node.classList.add("amr-contabilidad-pane");panes.append(node)}
+  if(btn)btn.hidden=!node||!permiso();
+ }
+ seleccionarContabilidadAMR(contabilidadTabAMR);
+}
+function seleccionarContabilidadAMR(tab){
+ const disponibles=pestanasContabilidadAMR.filter(([, ,id,permiso])=>permiso()&&document.getElementById(id));
+ const elegida=disponibles.find(([key])=>key===tab)||disponibles[0];
+ contabilidadTabAMR=elegida?.[0]||"resumen";
+ for(const [key,,id] of pestanasContabilidadAMR){
+  const node=document.getElementById(id),btn=document.getElementById("amrContaTab_"+key),activa=elegida?.[0]===key;
+  if(node)node.hidden=!activa;if(btn)btn.setAttribute("aria-pressed",String(activa));
+ }
+}
+function abrirContabilidadAMR(tab){
+ const item=pestanasContabilidadAMR.find(([key])=>key===tab);
+ if(!item||!item[3]())return;
+ showSection("contabilidad",document.getElementById("amrContabilidadNav"),tab);
+ if(tab==="pendientes")cargarPendientesAMR();
+ if(tab==="cierre")cargarCierreDiarioAMR();
+ if(tab==="gastos")cargarGastosAMR();
+}
+
+// Subscribe before DOMContentLoaded so a fast recovery redirect cannot race normal login.
+if(typeof window!=="undefined"&&document.readyState){
+ observarAuthAMR();
+ window.addEventListener("storage",event=>{
+  if(event.key===AMR_CLAVE_RECUPERACION&&event.newValue==="1"){
+   recuperacionPendienteAMR=true;usuarioRecuperacionAMR=null;revisionRecuperacionAMR++;borrarCamposRecuperacionAMR();limpiarAcceso();presentarRecuperacionAMR("Hay una recuperación de contraseña en otra pestaña. Vuelve al acceso cuando termine.");
+  }
+ });
 }
