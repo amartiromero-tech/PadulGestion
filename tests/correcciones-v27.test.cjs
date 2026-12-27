@@ -9,10 +9,11 @@ test('sesión retrospectiva privada o mutua admite fecha anterior y conserva imp
  assert.throws(()=>x.validarSesionFichaAMR({...data,fecha:'2027-01-05'},null,true,'2026-12-27'),/futura/);
  assert.throws(()=>x.validarSesionFichaAMR({...data,precio:20},null,true,'2026-12-27'),/19/);
 });
-test('sesión cobrada conserva paciente y estado y fecha real de pago',()=>{
+test('sesión cobrada conserva paciente y asistencia y admite rectificación a pendiente',()=>{
  const prev={id:1,paciente_id:7,estado:'Realizada',estado_pago:'pagado'},data={...prev,fecha:'2026-12-23',hora:'09:30',precio:35,metodo_pago:'tarjeta',fecha_pago:'2026-12-27'};
  assert.doesNotThrow(()=>x.validarSesionFichaAMR(data,prev,false,'2026-12-27'));
- for(const f of [{paciente_id:8},{estado_pago:'pendiente'},{estado:'Cancelada'},{fecha_pago:'2026-12-22'}])assert.throws(()=>x.validarSesionFichaAMR({...data,...f},prev,false,'2026-12-27'));
+ assert.doesNotThrow(()=>x.validarSesionFichaAMR({...data,estado_pago:'pendiente',metodo_pago:null,fecha_pago:null},prev,false,'2026-12-27'));
+ for(const f of [{paciente_id:8},{estado:'Cancelada'},{fecha_pago:'2026-12-22'}])assert.throws(()=>x.validarSesionFichaAMR({...data,...f},prev,false,'2026-12-27'));
  vm.runInContext('usuarioClinica={rol:"admin",activo:true}',x);assert.equal(x.puedeCorregirCitaPagadaAMR(prev),true);assert.equal(x.puedeCorregirCitaPagadaAMR({...prev,tratamiento_mutua_id:3}),false);vm.runInContext('usuarioClinica={rol:"fisio",activo:true}',x);assert.equal(x.puedeCorregirCitaPagadaAMR(prev),false);
 });
 test('migración conserva originales, limita acceso y registra antes/después',()=>{
@@ -21,3 +22,4 @@ test('migración conserva originales, limita acceso y registra antes/después',(
  assert.match(sql,/GRANT EXECUTE ON FUNCTION public.amr_archivar_paciente_con_citas.*TO authenticated/);
  assert.doesNotMatch(sql,/p_inicio<\(now\(\) AT TIME ZONE/);
 });
+

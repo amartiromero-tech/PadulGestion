@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="es">
 <head>
+  <meta name="amr-version" content="28">
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AMR Clínicas PRO</title>
@@ -177,8 +178,8 @@
             </div>
             <div id="amrArchivoPaciente" data-role="admin" hidden style="margin-top:16px;padding:12px;border:1px solid #c8d7d4;border-radius:12px">
               <p id="amrArchivoEstado"></p><button id="amrArchivarPacienteBtn" class="btn light" type="button" onclick="gestionarArchivoPacienteAMR('archivo')">Archivar paciente</button>
-              <button id="amrEliminarPacienteBtn" class="btn light" type="button" style="color:#a12727;border-color:#bd8585" onclick="gestionarArchivoPacienteAMR('borrar')">Eliminar paciente erróneo</button>
-              <small style="display:block;margin-top:8px">Puedes eliminar una ficha errónea y sus citas de prueba no realizadas, o archivarla conservando la documentación y cancelando citas futuras.</small>
+              <button id="amrEliminarPacienteBtn" class="btn light" type="button" style="color:#a12727;border-color:#bd8585" onclick="gestionarArchivoPacienteAMR('borrar')">Eliminar paciente (definitivo)</button>
+              <small style="display:block;margin-top:8px">Puedes eliminar una ficha errónea junto con sus citas y documentos legales si no deben conservarse. Archiva las fichas asistenciales y contables.</small>
             </div>
           </div>
           <div class="card">

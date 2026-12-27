@@ -86,3 +86,6 @@ test("anulados no cuentan como vigentes; original permanece consultable; solo ad
  const f=setup("fisio");await f.open();assert.equal(f.button("amrFichaLegalContenido","Anular documento erróneo"),undefined);
  assert.ok(s.button("amrFichaLegalContenido","Anular documento erróneo"));
 });
+
+
+test("admin gets real delete action for legal records, other roles do not",async()=>{const a=setup();await a.open();assert.ok(a.button("amrFichaLegalContenido","Eliminar documento"));for(const role of ["fisio","supervisor"]){const b=setup(role);await b.open();assert.equal(b.button("amrFichaLegalContenido","Eliminar documento"),undefined)}});

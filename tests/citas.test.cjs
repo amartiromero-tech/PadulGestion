@@ -29,3 +29,10 @@ test('Agenda menu leaves edit mode before a new booking',async()=>{const s=setup
 
 test('concurrent change from another device cannot be overwritten by a stale edit',async()=>{const s=setup();s.ctx.editCita(1);s.rows[0].estado='Realizada';s.rows[0].estado_pago='pagado';s.ctx.citaMotivo.value='Stale';await s.ctx.saveCita();assert.equal(s.rows[0].motivo,'Original');assert.equal(s.rows[0].estado_pago,'pagado');assert.match(s.alerts[0],/Recarga la agenda/);assert.equal(s.ctx.citaId.value,1);assert.ok(s.calls[0].filters.some(([k,v])=>k==='clinica_id'&&v===3))});
 test('booking is blocked when calendar validation is unavailable',async()=>{const s=setup();vm.runInContext('festivosCargados=false',s.ctx);await s.ctx.saveCita();assert.equal(s.calls.length,0);assert.match(s.alerts[0],/comprobar el calendario/)});
+
+test('admin can change paid appointment to pending and clears payment method and date',async()=>{
+ const s=setup();Object.assign(s.rows[0],{estado:'Realizada',estado_pago:'pagado',metodo_pago:'tarjeta',fecha_pago:'2026-11-06',precio:19});s.ctx.confirm=()=>true;s.ctx.prompt=()=>'Cobro anotado por error';s.ctx.editCita(1);
+ assert.equal(s.ctx.amrPago.disabled,false);s.ctx.amrPago.value='pendiente';await s.ctx.saveCita();
+ assert.equal(s.calls.length,1);assert.equal(s.rows[0].estado,'Realizada');assert.equal(s.rows[0].estado_pago,'pendiente');assert.equal(s.rows[0].metodo_pago,null);assert.equal(s.rows[0].fecha_pago,null);assert.equal(s.calls[0].data.correccion_motivo,'Cobro anotado por error');
+});
+test('paid appointment correction requires confirmation',async()=>{const s=setup();Object.assign(s.rows[0],{estado:'Realizada',estado_pago:'pagado',metodo_pago:'efectivo',fecha_pago:'2026-11-06',precio:19});s.ctx.confirm=()=>false;s.ctx.editCita(1);s.ctx.amrPago.value='pendiente';await s.ctx.saveCita();assert.equal(s.calls.length,0);assert.equal(s.rows[0].estado_pago,'pagado')});
